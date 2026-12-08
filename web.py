@@ -1,4 +1,4 @@
-"""HTTPS webhook entry point for the country directory bot."""
+"""HTTPS webhook entry point for the digital services shop."""
 import hmac
 import json
 import os
@@ -7,7 +7,6 @@ import secrets
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 import bot
-import sms_test
 import banner
 import premium
 import shop_selftest
@@ -41,25 +40,10 @@ def main():
             pass
         def do_GET(self):
             if self.path in ('/','/healthz'):
-                self.reply(200,b'Country directory service running.\n' if token else b'Service running. Bot token not configured.\n')
+                self.reply(200,b'Digital services shop running.\n' if token else b'Service running. Bot token not configured.\n')
             elif self.path in ('/banner.png','/banner-abdullokh-davlatbek-v2.png'): self.reply(200,banner.png(),'image/png')
             else: self.reply(404)
-        def receive_sms_test(self):
-            if not token or not sms_test.ready(): return self.reply(503)
-            if self.headers.get_content_type() != 'application/x-www-form-urlencoded': return self.reply(415)
-            try:
-                n=int(self.headers.get('Content-Length','0'))
-                if not 0<n<=32768: return self.reply(400)
-                status=sms_test.inbound(self.rfile.read(n), self.headers.get('X-Twilio-Signature',''), base+sms_test.PATH, send)
-            except (ValueError,TypeError):
-                return self.reply(400)
-            except bot.TelegramError:
-                return self.reply(502)
-            if status==200:
-                return self.reply(200,b'<Response></Response>','application/xml; charset=utf-8')
-            return self.reply(status)
         def do_POST(self):
-            if self.path==sms_test.PATH: return self.receive_sms_test()
             if self.path!='/telegram': return self.reply(404)
             if not token: return self.reply(503)
             supplied=self.headers.get('X-Telegram-Bot-Api-Secret-Token','')
@@ -89,7 +73,6 @@ def main():
             identity=send('getMe')
             bot.prepare_join_links(send,identity['id'])
             # Read-only diagnostics; do not create invoices or spend Stars at startup.
-            print(sms_test.telnyx_status(),flush=True)
             print('Shop ledger: '+premium.store_health(),flush=True)
             try:
                 balance=send('getMyStarBalance',{}).get('amount')
@@ -115,7 +98,6 @@ def main():
             try:
                 commands = [
                     {'command':'start','description':'Asosiy menyu'},
-                    {'command':'number','description':'Shaxsiy raqamlar'},
                     {'command':'orders','description':'Buyurtmalarim'},
                     {'command':'account','description':'Mening hisobim'},
                     {'command':'help','description':'Qo‘llanma'},
