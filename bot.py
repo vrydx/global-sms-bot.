@@ -547,21 +547,17 @@ def fragment_back():
 
 
 def fragment_menu():
-    try:
-        prices = {m:fragment_price(p * Decimal('1.02')) for m,p in _FRAGMENT_REFERENCE_PREMIUM.items()}
-        line = '\n'.join(f'⭐ Premium {m} oy: ≈ {p:,} ⭐' for m,p in prices.items())
-    except Exception:
-        line = 'Narxlar sozlamasi tekshiruvda.'
+    line='Premium va Stars narxi — paket tanlanganda API orqali tekshiriladi.'
     provider_status = ('API kaliti bor — tekshiruv talab qilinadi' if fragment_key() else 'API kaliti ulanmagan')
     nft_status = ('API kaliti bor — tekshiruv talab qilinadi' if os.getenv('NFT_PROVIDER_API_KEY','').strip() else 'API kaliti ulanmagan')
     title = ('🛍 FRAGMENT MARKET\n━━━━━━━━━━━━━━\n'
              'Premium • Gift • NFT • Username\n'
              + line + '\n\n'
-             'Premium narxlari — shartli hisoblash namunasi, joriy bozor narxi emas; '
-             'yakuniy narx provayderdan olinadi. Ustama va komissiya hisobga olinadi.\n'
+             'Hisoblangan narxda ustama va xarajat zaxirasi hisobga olinadi.\n'
              'StarsAPI: '+provider_status+'\nPortals: '+nft_status+'\n\n'
              'Avtomatik provayder savdosi hali ochilmagan. To‘lov olinmaydi.')
     rows = [[{'text':f'⭐ Premium {m} oy','callback_data':f'fragselect:premium:{m}'} for m in (3,6,12)],
+            [{'text':'🌟 Stars paketlari','callback_data':'fragment_stars'},{'text':'📋 NFT Rent','callback_data':'tonrent'}],
             [{'text':'🎁 Gift','callback_data':'gift'},{'text':'📈 NFT Trader','callback_data':'trader'}],
             [{'text':'💰 Earn GRAM','callback_data':'earn'}],
             [{'text':'💎 NFT market','callback_data':'nft'},{'text':'🧮 NFT narxi','callback_data':'portals_quotes'}],
@@ -612,10 +608,14 @@ def fragment_checkout_page(uid,send):
 
 
 def fragment_stars_page():
-    return screen('🌟 Telegram Stars\n━━━━━━━━━━━━━━━━\nStarsni rasmiy Telegram usuli orqali xarid qiling. '
-                  'Ular shaxsiy Telegram balansingizga tushadi va botdagi raqamli mahsulotlar to‘loviga ishlatiladi.\n\n'
-                  'Starsni shaxsiy balansdan qayta sotish yoki o‘tkazish mumkin emas. Bu bot rasmiy Stars xarididan komissiya olmaydi.',
-                  [[{'text':'🌟 Rasmiy PremiumBot','url':'https://t.me/PremiumBot'}],
+    return screen('🌟 Telegram Stars • StarsAPI\n━━━━━━━━━━━━━━━━\n'
+                  'Miqdorni tanlang va qabul qiluvchi @username yozing. '
+                  'Bot provayderdan joriy narxni tekshiradi, so‘mdagi hisobni ko‘rsatadi. '
+                  'Bu bepul so‘rov; xarid va to‘lov hali faol emas.',
+                  [[{'text':str(n)+' ⭐','callback_data':'fragselect:stars:'+str(n)} for n in (50,100,250)],
+                   [{'text':str(n)+' ⭐','callback_data':'fragselect:stars:'+str(n)} for n in (500,1000,2500)],
+                   [{'text':'🔢 Boshqa miqdor','callback_data':'fragselect:stars:0'}],
+                   [{'text':'🌟 Rasmiy PremiumBot','url':'https://t.me/PremiumBot'}],
                    [{'text':'💳 Hamyon va xaridlar','callback_data':'customer_wallet'}],fragment_back()])
 
 
@@ -878,20 +878,13 @@ def fragment_valid_username(value):
 
 def fragment_quote_page(product, amount, recipient):
     username=fragment_valid_username(recipient)
-    if product=='stars':
-        return fragment_stars_page()
-    if not username or type(amount) is not int or not (product=='premium' and amount in (3,6,12)):
-        return screen('Username yoki muddat noto‘g‘ri. /fragpremium 3 @username shaklida yozing.',[fragment_back()])
+    valid=type(amount) is int and ((product=='premium' and amount in (3,6,12)) or (product=='stars' and 50<=amount<=100000))
+    if not username or not valid:
+        return screen('Username yoki miqdor noto‘g‘ri.\n/fragpremium 3 @username\n/fragstars 100 @username\nStars: 50–100 000.',[fragment_back()])
     title=f'{"⭐ Premium — "+str(amount)+" oy" if product=="premium" else "🌟 "+str(amount)+" Stars"}\nQabul qiluvchi: @{username}\n'
     key=fragment_key()
     if not key:
-        try:
-            estimate=(_FRAGMENT_REFERENCE_PREMIUM[amount] if product=='premium' else Decimal(amount)*Decimal('0.015'))*Decimal('1.02')
-            quote=fragment_price(estimate)
-            title+=f'\nTaxminiy narx: {quote:,} ⭐\nShartli namuna tannarxi, 2% provayder haqi va sozlangan ustama asosida. Bu joriy narx emas.'
-        except Exception:
-            title+='\nTaxminiy narx hisoblanmadi.'
-        return screen(title+'\n\nProvayder API kaliti ulanmagan. Username tekshirilmagan. To‘lov va yetkazish faol emas.',[fragment_back()])
+        return screen(title+'\nAPI kaliti ulanmagan. Joriy narx tasdiqlanmadi; pul olinmaydi.',[fragment_back()])
     try:
         person=fragment_api('/searchUser?username='+urllib.parse.quote(username,safe=''),None,key)
         actual=person.get('username')
@@ -904,29 +897,28 @@ def fragment_quote_page(product, amount, recipient):
         if type(result.get(field)) is not int or result[field]!=amount or not isinstance(result.get('total'),dict):
             raise ValueError('Quote product mismatch')
         total=nft_decimal(result['total'].get('usd'),Decimal('0.000001'),Decimal(1000000))
-        quote=fragment_price(total)
+        markup=premium.markup_percent()
+        if markup is None: raise ValueError('Markup unavailable')
+        gas=nft_decimal(os.getenv('FRAGMENT_GAS_RESERVE_USD','0.10'),Decimal(0),Decimal(10))
         fx,fx_date=usd_uzs_rate()
-        uzs=uzs_display(usd_sale_quote(total+nft_decimal(os.getenv('FRAGMENT_GAS_RESERVE_USD','0.10'),Decimal(0),Decimal(10)),premium.markup_percent()),fx)
-        availability='Kassa yetarliligi tasdiqlanmadi.'
-        try:
-            capacity=fragment_api('/wallet/calculate',None,key)
-            packages=(capacity.get('premium') or {}).get('packages')
-            if isinstance(packages,list):
-                available=capacity.get('gas_ok') is True and any(isinstance(p,dict) and p.get('months')==amount for p in packages)
-                availability='Kassa zaxirasi ushbu paketga yetadi.' if available else 'Ushbu paket uchun kassa yoki gaz zaxirasi yetarli emas.'
-        except Exception:
-            pass
-        return screen(title+f'\nProvayder tannarxi: {total} USD (gazsiz)\n'+availability+'\n'
-                      f'Sozlangan ustama: {premium.markup_percent()}%\n'
-                      f'Hisoblangan sotuv narxi: {uzs} (taxminiy) / {quote:,} ⭐\n'
-                      '\nQabul qiluvchi va joriy narx tekshirildi. Kurs va gaz xarajati o‘zgarishi mumkin. '
-                      'Haqiqiy to‘lov va avtomatik yetkazish hali faol emas.',[fragment_back()])
+        uzs=uzs_display(usd_sale_quote(total+gas,markup),fx)
+        quote=fragment_price(total)
+        # Do not expose a private provider's deposit balance to customers.
+        rows=[]
+        if product=='premium':
+            rows.append([{'text':'⭐ Telegram Premium to‘lovi (o‘zimga)','callback_data':'fragment_checkout'}])
+        else:
+            rows.append([{'text':'⬅️ Stars paketlari','callback_data':'fragment_stars'}])
+        return screen(title+f'\nProvayder tannarxi: {total} USD (gazsiz)\n'
+                      f'Ustama: {markup}%\nHisoblangan sotuv narxi: {uzs} (taxminiy) / {quote:,} ⭐\n'
+                      '\nUsername va narx tekshirildi. Kurs va gaz xarajati o‘zgarishi mumkin. '
+                      'Bu narx so‘rovi. Tashqi provayder orqali haqiqiy to‘lov va yetkazish hali ochilmagan.',rows+[fragment_back()])
     except Exception:
         return screen(title+'\nProvayder narxi yoki username tasdiqlanmadi. To‘lov olinmaydi.',[fragment_back()])
 
 
 def fragment_prompt(chat_id,uid,product,amount,send):
-    if not (product=='premium' and amount in (3,6,12)):
+    if not (type(amount) is int and ((product=='premium' and amount in (3,6,12)) or (product=='stars' and (amount==0 or 50<=amount<=100000)))):
         return
     prompt=('Miqdor va username yozing: 100 @username' if amount==0 else
             f'{"Premium "+str(amount)+" oy" if product=="premium" else str(amount)+" Stars"} — qabul qiluvchi @username’ini yozing.')
@@ -984,7 +976,7 @@ def nft_page():
         [[{'text':'🎁 Barcha Stars Giftlar','callback_data':'gpage:0:0'}],
          [{'text':'⭐ Resale — Starsdagi NFTlar','callback_data':'resale:0'}],
          [{'text':'💎 NFTga yangilanadigan Giftlar','callback_data':'gpage:1:0'}],
-         [{'text':'💎 Sotuvdagi TON NFTlar','callback_data':'tonmarket'}],
+         [{'text':'💎 Sotuvdagi TON NFTlar','callback_data':'tonmarket'},{'text':'📋 NFT Rent','callback_data':'tonrent'}],
          [{'text':'🧮 NFT narxi va ustama','callback_data':'portals_quotes'}],
          [{'text':'📈 NFT Trader','callback_data':'trader'},{'text':'💰 Earn GRAM','callback_data':'earn'}],
          [{'text':'💳 To‘lov holati','callback_data':'payment_status'}],
@@ -1211,8 +1203,7 @@ def yupay_catalog(data):
         label=brand.get('name')
         if not isinstance(slug,str) or not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,63}',slug): continue
         if not isinstance(label,str) or not label.strip(): label=slug
-        # Telegram Stars retail service was explicitly removed from this bot.
-        if slug.startswith('telegram'): continue
+        # Include Telegram products in the live catalog; only quote, no order creation.
         products=brand.get('products')
         if not isinstance(products,list): continue
         items=[]
@@ -1253,7 +1244,7 @@ def yupay_pubg_items(data):
     return [(sid,name,cost) for _,slug,items in yupay_catalog(data).values() if slug=='pubg-mobile' for sid,name,cost,kind,_ in items if kind=='fixed']
 
 
-def donat_page(brand_token=None,page=0,sid=None):
+def donat_page(brand_token=None,page=0,sid=None,telegram_only=False):
     back=[[{'text':'⬅️ Asosiy menyu','callback_data':'services'}]]
     title=['🎮 DONAT MARKET','━━━━━━━━━━━━━━━━']
     rows=[]
@@ -1299,22 +1290,24 @@ def donat_page(brand_token=None,page=0,sid=None):
                     if page+1<pages: nav.append({'text':'▶️','callback_data':f'donatbrand:{brand_token}:{page+1}'})
                     rows.append(nav)
             else:
-                games=sorted(catalog.items(),key=lambda entry:entry[1][0].casefold())
+                games=sorted((entry for entry in catalog.items() if not telegram_only or 'telegram' in (entry[1][0]+' '+entry[1][1]).casefold()),key=lambda entry:entry[1][0].casefold())
                 pages=max(1,(len(games)+7)//8)
                 page=max(0,min(page,pages-1))
                 title.append(f'Mavjud o‘yin va xizmatlar: {len(games)}. O‘yinni tanlang.')
                 for token,(label,slug,items) in games[page*8:page*8+8]:
                     rows.append([{'text':f'🎮 {label[:45]} • {len(items)} paket','callback_data':f'donatbrand:{token}:0'}])
                 nav=[]
-                if page: nav.append({'text':'◀️','callback_data':f'donat:{page-1}'})
+                prefix='tgproducts' if telegram_only else 'donat'
+                if page: nav.append({'text':'◀️','callback_data':f'{prefix}:{page-1}'})
                 nav.append({'text':f'{page+1}/{pages}','callback_data':'noop'})
-                if page+1<pages: nav.append({'text':'▶️','callback_data':f'donat:{page+1}'})
+                if page+1<pages: nav.append({'text':'▶️','callback_data':f'{prefix}:{page+1}'})
                 rows.append(nav)
                 if not games: title.append('Tasdiqlangan o‘yin paketlari topilmadi.')
             title.append('Narxlar 60 soniyagacha keshlanadi. So‘m narxi taxminiy; haqiqiy Telegram to‘lovi faqat Stars (XTR) orqali.')
         except Exception:
             title.append('YuPay katalogi tasdiqlanmadi. Soxta paket yoki narx ko‘rsatilmaydi.')
     title.append('Avtomatik donat va to‘lov hali faol emas. Real buyurtma uchun provayder depoziti va yetkazish sinovi kerak.')
+    rows.append([{'text':'🌟 YuPay Telegram mahsulotlari','callback_data':'tgproducts:0'}])
     rows.append([{'text':'🎮 Barcha o‘yinlar / yangilash','callback_data':'pubg_uc'}])
     return screen('\n\n'.join(title),rows+back)
 
@@ -1357,6 +1350,8 @@ def view(name,chat_id,user_id,owner=None,identity=None):
     if name=='provider_deposits': return provider_deposits_page(user_id,owner)
     if name=='customer_wallet': return customer_wallet_page(user_id)
     if name=='pubg_uc' or name.startswith('ucpack:'): return donat_page()
+    tg_match=re.fullmatch(r'tgproducts:(\d{1,5})',name)
+    if tg_match: return donat_page(page=int(tg_match[1]),telegram_only=True)
     donat_match=re.fullmatch(r'donat:(\d{1,5})',name)
     if donat_match: return donat_page(page=int(donat_match[1]))
     brand_match=re.fullmatch(r'donatbrand:([a-f0-9]{16}):(\d{1,5})',name)
@@ -1593,11 +1588,7 @@ def handle(update,send,owner=None):
             if markup: payload['reply_markup']=markup
             send('sendMessage',payload)
             return
-        if value.startswith('fragselect:stars:'):
-            text,markup=fragment_stars_page()
-            send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
-            return
-        fragment_pick=re.fullmatch(r'fragselect:(premium):(\d{1,6})',value)
+        fragment_pick=re.fullmatch(r'fragselect:(premium|stars):(\d{1,6})',value)
         if fragment_pick:
             fragment_prompt(chat['id'],user_id,fragment_pick[1],int(fragment_pick[2]),send)
             return
@@ -1721,11 +1712,11 @@ def handle(update,send,owner=None):
         text,markup=admin_finance_page(user_id,owner,send)
         send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
         return
-    if command in ('/stars','/fragstars') or msg['text'].strip()=='🌟 Stars':
+    if command=='/stars' or (command=='/fragstars' and len(msg['text'].split())==1) or msg['text'].strip()=='🌟 Stars':
         text,markup=fragment_stars_page()
         send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
         return
-    if command in ('/fragpremium','/fragname'):
+    if command in ('/fragpremium','/fragname','/fragstars'):
         text,markup=fragment_command(command,msg['text'])
         send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
         return
