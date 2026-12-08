@@ -8,6 +8,9 @@ import threading
 from collections import OrderedDict
 import urllib.request
 import urllib.error
+import urllib.parse
+import datetime
+from decimal import Decimal, ROUND_CEILING
 import premium
 import business_shop
 import ton_market
@@ -136,12 +139,153 @@ def digital_service(name):
         [[{'text':label,'url':url}],
          [{'text':'⬅️ Asosiy menyu','callback_data':'services'}]])
 
+# Portals pricing is deliberately read-only until a funded, tested fulfillment
+# integration and durable payment reconciliation are available.
+_PORTALS_ROOT = 'https://portal-market.com/partners'
+_portals_lock = threading.Lock()
+_portals_cache = None
+_portals_cache_time = 0.0
+_portals_retry_after = 0.0
+_portals_last_request = 0.0
+_NFT_WITHDRAW_FEE = Decimal('0.35')
+
+
+def nft_decimal(value, minimum, maximum):
+    if isinstance(value, bool) or not re.fullmatch(r'[0-9]{1,12}(?:\.[0-9]{1,12})?', str(value)):
+        raise ValueError('Invalid NFT price or rate')
+    value = Decimal(str(value))
+    if not minimum <= value <= maximum:
+        raise ValueError('NFT price or rate outside configured bounds')
+    return value
+
+
+def nft_quote_stars(price, usd_per_gram, markup, reserve_gram, reward_usd_per_star):
+    cost = (price + _NFT_WITHDRAW_FEE + reserve_gram) * usd_per_gram
+    gross = cost * (1 + markup / 100)
+    return int((gross / reward_usd_per_star).to_integral_value(rounding=ROUND_CEILING))
+
+
+def nft_pricing_config():
+    markup = nft_decimal(os.getenv('NFT_MARKUP_PERCENT', '10'), Decimal(0), Decimal(200))
+    reserve = nft_decimal(os.getenv('NFT_NETWORK_RESERVE_GRAM', '0.05'), Decimal(0), Decimal(10))
+    reward = nft_decimal(os.getenv('NFT_NET_USD_PER_STAR', '0.013'), Decimal('0.0001'), Decimal('0.1'))
+    return markup, reserve, reward
+
+
+class _PortalsNoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def _portals_get(path, key):
+    global _portals_last_request
+    remaining = 1.1 - (time.monotonic() - _portals_last_request)
+    if remaining > 0:
+        time.sleep(remaining)
+    _portals_last_request = time.monotonic()
+    request = urllib.request.Request(_PORTALS_ROOT + path, headers={
+        'Authorization': 'partners ' + key, 'Accept': 'application/json',
+        'User-Agent': 'DigitalCollectiblesQuote/1.0'}, method='GET')
+    with urllib.request.build_opener(_PortalsNoRedirect()).open(request, timeout=5) as response:
+        raw = response.read(2000001)
+    if len(raw) > 2000000:
+        raise ValueError('Portals response too large')
+    result = json.loads(raw)
+    if not isinstance(result, dict):
+        raise ValueError('Unexpected Portals response')
+    return result
+
+
+def _portals_quotes(key):
+    global _portals_cache, _portals_cache_time, _portals_retry_after
+    with _portals_lock:
+        now = time.monotonic()
+        if _portals_cache is not None and now - _portals_cache_time < 60:
+            return _portals_cache
+        if now < _portals_retry_after:
+            raise RuntimeError('Portals temporarily unavailable')
+        try:
+            config = _portals_get('/market/config', key)
+            rate = nft_decimal(config.get('usd_course'), Decimal('0.000001'), Decimal(100000))
+            query = urllib.parse.urlencode({'status':'listed','is_owned':'false','mint_status':'not_minted',
+                                            'sort_by':'price asc','limit':20})
+            data = _portals_get('/nfts/search?' + query, key)
+            if not isinstance(data.get('results'), list):
+                raise ValueError('Unexpected Portals listing response')
+            items = []
+            for item in data['results'][:20]:
+                if not isinstance(item, dict) or item.get('status') != 'listed' or item.get('is_owned') is not False:
+                    continue
+                slug = item.get('tg_id')
+                name = item.get('name')
+                number = item.get('external_collection_number')
+                if not isinstance(slug, str) or not re.fullmatch(r'[A-Za-z0-9]+-[0-9]{1,12}', slug):
+                    continue
+                if not isinstance(name, str) or not name.strip() or len(name) > 100:
+                    continue
+                if type(number) is not int or number <= 0 or slug.rsplit('-',1)[-1] != str(number):
+                    continue
+                unlock = item.get('unlocks_at')
+                try:
+                    if unlock is not None:
+                        dt = datetime.datetime.fromisoformat(unlock.replace('Z', '+00:00'))
+                        if dt.tzinfo is None or dt.timestamp() > time.time():
+                            continue
+                    price = nft_decimal(item.get('price'), Decimal('0.000001'), Decimal(1000000))
+                except (TypeError, ValueError, AttributeError, OverflowError):
+                    continue
+                items.append((name, number, slug, price))
+            _portals_cache = (rate, items[:8])
+            _portals_cache_time = time.monotonic()
+            return _portals_cache
+        except Exception:
+            _portals_retry_after = time.monotonic() + 30
+            raise
+
+
+def portals_quote_page():
+    back = [{'text':'⬅️ Gift va NFT','callback_data':'nft'}]
+    try:
+        markup, reserve, reward = nft_pricing_config()
+    except Exception:
+        return screen('NFT narxlash sozlamalari tekshiruvda. To‘lov olinmaydi.', [back])
+    intro = ('💎 NFT narxi va ustama\n\nTannarx + 0.35 GRAM Telegram yetkazish + '
+             + str(reserve) + ' GRAM zaxira + ' + str(markup) + '% ustama.\n'
+             'Stars qiymati: ' + str(reward) + ' USD/⭐ (hisoblash uchun sozlama).\n'
+             'Bu taxminiy narx, to‘lov yoki sotuv kafolati emas.\n\n')
+    key = os.getenv('NFT_PROVIDER_API_KEY', '').strip()
+    if not key or len(key)>1000 or not re.fullmatch(r'[!-~]+', key):
+        example = nft_quote_stars(Decimal(10), Decimal(1), markup, reserve, reward)
+        return screen(intro + 'Portals API hali ulanmagan.\nMisol: 10 GRAM NFT, shartli kurs 1 GRAM = 1 USD → '
+                      + str(example) + ' ⭐.\nBu haqiqiy bozor narxi emas. Avtomatik xarid va to‘lov yopiq.', [back])
+    try:
+        rate, items = _portals_quotes(key)
+        rows = []
+        for name, number, slug, price in items:
+            stars = nft_quote_stars(price, rate, markup, reserve, reward)
+            rows.append([{'text': (name + ' #' + str(number))[:40] + ' · ' + str(stars) + ' ⭐',
+                          'url':'https://t.me/nft/' + slug}])
+        text = intro + 'Portals kursi: 1 GRAM = ' + str(rate) + ' USD.\n'
+        text += ('Quyidagi aniq NFTlar bozor listinglari, bot zaxirasi emas. '
+                 'Narxlar o‘zgarishi mumkin. To‘lov va avtomatik yetkazish hali yopiq.' if items else
+                 'Hozir yetkazishga mos listing topilmadi. To‘lov olinmaydi.')
+        return screen(text, rows + [[{'text':'🔄 Narxlarni ko‘rish','callback_data':'portals_quotes'}],back])
+    except Exception:
+        return screen(intro + 'Portals narxlari yoki API ulanishi tasdiqlanmadi. To‘lov olinmaydi.', 
+                      [[{'text':'🔄 Qayta urinish','callback_data':'portals_quotes'}],back])
+
+
+# Deterministic, offline unit check; no provider calls, invoices or spending.
+assert nft_quote_stars(Decimal('10'), Decimal('1'), Decimal('10'), Decimal('0.05'), Decimal('0.013')) == 880
+
+
 def nft_page():
     return screen('🎁 Gift va NFT market\n\nTelegramdagi barcha mavjud Giftlar Stars narxida. NFTga yangilanadigan Giftlar alohida. Noyob tayyor NFTlar TON bozoridan olinadi; ularning narxi TONda, xarid rasmiy sahifada tekshiriladi.',
         [[{'text':'🎁 Barcha Stars Giftlar','callback_data':'gpage:0:0'}],
          [{'text':'⭐ Resale — Starsdagi NFTlar','callback_data':'resale:0'}],
          [{'text':'💎 NFTga yangilanadigan Giftlar','callback_data':'gpage:1:0'}],
          [{'text':'💎 Sotuvdagi TON NFTlar','callback_data':'tonmarket'}],
+         [{'text':'🧮 NFT narxi va ustama','callback_data':'portals_quotes'}],
          [{'text':'💳 To‘lov holati','callback_data':'payment_status'}],
          [{'text':'⬅️ Asosiy menyu','callback_data':'services'}]])
 
@@ -213,6 +357,7 @@ def public_collectibles(user_id,send):
 def view(name,chat_id,user_id,owner=None,identity=None):
     if name=='admin': return profile_page(user_id,owner,admin_only=True,identity=identity)
     if name in ('nft','gift'): return nft_page()
+    if name=='portals_quotes': return portals_quote_page()
     if name=='tonmarket': return ton_market.menu()
     if name=='tonrent': return ton_market.rent()
     if name=='smm': return smm_page()
