@@ -88,6 +88,19 @@ def main():
                     print('Portals API: verification failed ('+type(error).__name__+'; HTTP '+str(getattr(error,'code','unknown'))+')',flush=True)
             else:
                 print('Portals API: not configured',flush=True)
+            # StarsAPI provider verification: documented pricing endpoint, no purchase.
+            fragment_key=bot.fragment_key()
+            if fragment_key:
+                try:
+                    result=bot.fragment_api('/premium/pricing',{'months':3},fragment_key)
+                    if result.get('months')!=3 or not isinstance(result.get('total'),dict):
+                        raise ValueError('Unexpected premium pricing response')
+                    cost=bot.nft_decimal(result['total'].get('usd'),bot.Decimal('0.000001'),bot.Decimal(1000000))
+                    print('StarsAPI: authenticated; Premium 3-month quote verified; USD '+str(cost),flush=True)
+                except Exception as error:
+                    print('StarsAPI: verification failed ('+type(error).__name__+'; HTTP '+str(getattr(error,'code','unknown'))+')',flush=True)
+            else:
+                print('StarsAPI: not configured',flush=True)
             # Confirm official collectible preview metadata without sending a message
             # or using a personal account, payment, or application API credentials.
             try:
@@ -149,6 +162,7 @@ def main():
                     {'command':'business','description':'Business ulanishi'},
                     {'command':'mycollectibles','description':'Shaxsiy kolleksion sovg‘alar'},
                     {'command':'nftinfo','description':'NFT ma’lumoti'},
+                    {'command':'pay','description':'To‘lovlar'},
                     {'command':'paymentstatus','description':'To‘lov va Stars holati'},
                     {'command':'paysupport','description':'To‘lov yordami'},
                     {'command':'terms','description':'Xarid shartlari'},
