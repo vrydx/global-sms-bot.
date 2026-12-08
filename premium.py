@@ -79,18 +79,27 @@ def back():
 
 def page():
     price=prices()
+    rows=[[{'text':'1 oy — API mavjud emas','callback_data':'premium_plan:1'}]]
+    rows += [[{'text':f'{m} oy — {p} ⭐','callback_data':f'premium_plan:{m}'}] for m,p in price.items()]
+    rows.append(back())
+    text='⭐ Telegram Premium\n\nObuna muddatini tanlang:'
     if not enabled():
-        return ('⭐ Telegram Premium\n\n'+'\n'.join(f'{m} oy — {p} ⭐' for m,p in price.items())+'\n\nRejalashtirilgan sotuv narxlari. To‘lov hozircha faol emas.',
-                {'inline_keyboard':[[{'text':'Rasmiy Premium','url':'https://telegram.org/faq_premium'}],back()]})
-    return ('⭐ Telegram Premium\n\nO‘zingiz uchun obuna muddatini tanlang. To‘lov Telegram Stars orqali.',
-            {'inline_keyboard':[[{'text':f'{m} oy — {p} ⭐','callback_data':f'premium_plan:{m}'}] for m,p in price.items()]+[back()]})
+        text+='\n\nNarxlar rejalashtirilgan. To‘lov hozircha faol emas.'
+    return text,{'inline_keyboard':rows}
 
 def plan(months):
-    if not enabled() or months not in COSTS:
+    rows=[[{'text':'⬅️ Premium','callback_data':'premium'}],back()]
+    if months==1:
+        return ('⭐ 1 oylik Premium\n\nTelegramning rasmiy bot API’si 1 oylik Premium yuborishni qo‘llamaydi. Hozir bu xizmat sotilmaydi va to‘lov olinmaydi.',{'inline_keyboard':rows})
+    price=prices()
+    if months not in price:
         return page()
-    p=prices()[months]
-    return (f'⭐ Premium — {months} oy\nNarx: {p} ⭐\n\n'+TERMS+'\n\nDavom etish orqali shartlarga rozilik bildirasiz.',
-        {'inline_keyboard':[[{'text':'✅ Roziman, to‘lovga o‘tish','callback_data':f'premium_invoice:{months}:{p}'}],[{'text':'⬅️ Premium','callback_data':'premium'}]]})
+    p=price[months]
+    text=f'⭐ Premium — {months} oy\nNarx: {p} ⭐'
+    if not enabled():
+        return (text+'\n\nO‘zingiz uchun Premium.\nTo‘lov tizimi hali faol emas. Hozir pul yubormang.',{'inline_keyboard':rows})
+    return (text+'\n\n'+TERMS+'\n\nDavom etish orqali shartlarga rozilik bildirasiz.',
+        {'inline_keyboard':[[{'text':'✅ Roziman, to‘lovga o‘tish','callback_data':f'premium_invoice:{months}:{p}'}]]+rows})
 
 def invoice(chat_id,uid,months,price,send):
     if chat_id!=uid or not enabled() or prices().get(months)!=price:
