@@ -92,6 +92,53 @@ def wallet_page(address=''):
         text=title+'TonAPI hozir balansni tasdiqlamadi. Birozdan keyin shu buyruqni qayta yuboring. Soxta balans ko‘rsatilmaydi.'
     return text,{'inline_keyboard':rows}
 
+def wallet_tokens(address):
+    normalized=wallet_address(address)
+    if not normalized: raise ValueError('Invalid public mainnet address')
+    data=request('accounts/'+urllib.parse.quote(normalized,safe=':')+'/jettons')
+    balances=data.get('balances') if isinstance(data,dict) else None
+    if not isinstance(balances,list): raise ValueError('Invalid token balances')
+    tokens=[]
+    for item in balances:
+        if not isinstance(item,dict): continue
+        jetton=item.get('jetton')
+        if not isinstance(jetton,dict): continue
+        contract=wallet_address(jetton.get('address'))
+        quantity=item.get('balance')
+        decimals=jetton.get('decimals')
+        if not contract or not isinstance(quantity,str) or not re.fullmatch(r'[0-9]{1,80}',quantity): continue
+        if type(decimals) is not int or not 0<=decimals<=30 or int(quantity)==0: continue
+        symbol=jetton.get('symbol','')
+        if not isinstance(symbol,str) or not re.fullmatch(r'[A-Za-z0-9 ._-]{1,20}',symbol): symbol='Token'
+        # Exact string arithmetic, including large integer balances.
+        digits=quantity.zfill(decimals+1)
+        amount=(digits[:-decimals]+'.'+digits[-decimals:]).rstrip('0').rstrip('.') if decimals else digits
+        verified=jetton.get('verification')=='whitelist'
+        tokens.append((symbol,amount,contract,verified))
+    return tokens
+
+def tokens_page(address=''):
+    back=[[{'text':'⬅️ Hamyon','callback_data':'customer_wallet'}]]
+    title='🪙 Tonkeeper tokenlari\n━━━━━━━━━━━━━━━━\n'
+    if not address:
+        return title+'Ochiq TON mainnet manzilini /tokens MANZIL shaklida yuboring.\nFaqat balans ko‘riladi. Tokenlar sotilmaydi va o‘tkazilmaydi.',{'inline_keyboard':back}
+    normalized=wallet_address(address)
+    if not normalized:
+        return title+'Ochiq TON manzili noto‘g‘ri. Maxfiy kalit yubormang.',{'inline_keyboard':back}
+    try:
+        items=wallet_tokens(normalized)
+        lines=[title, 'Musbat balansli tokenlar: '+str(len(items))]
+        for symbol,amount,contract,verified in items[:20]:
+            lines.append(symbol+': '+amount+' ('+('API tasdiqlagan' if verified else 'tasdiqlanmagan')+')')
+            lines.append('Kontrakt: '+contract)
+        if not items: lines.append('Musbat balansli token topilmadi.')
+        if len(items)>20: lines.append('Qolgan tokenlarni Tonviewer orqali ko‘ring.')
+        lines.append('Token nomi yoki balansi qiymat va likvidlikni kafolatlamaydi. Bu ochiq ma’lumot, bot depoziti emas.')
+        back.insert(0,[{'text':'🔎 Tonviewer','url':'https://tonviewer.com/'+normalized}])
+        return '\n'.join(lines),{'inline_keyboard':back}
+    except Exception:
+        return title+'Token balansi tasdiqlanmadi. Soxta ma’lumot ko‘rsatilmaydi.',{'inline_keyboard':back}
+
 def photo_url(item):
     for p in sorted(item.get('previews') or [],key=lambda x: 0 if x.get('resolution')=='500x500' else 1):
         url=p.get('url','')
