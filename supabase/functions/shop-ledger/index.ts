@@ -73,7 +73,13 @@ Deno.serve(async(req)=>{
         if(r.state==="approved"&&r.query_id===b.query_id) return true;
         if(r.state!=="new"||Number(r.now_epoch)-Number(r.created)>1800) return false;
         const [res]=await tx.unsafe("select coalesce(sum(cost),0) as total from shop_private.orders where state in ('approved','delivering','review')");
-        if(b.balance<Number(res.total)+r.cost) return false;
+        if(b.balance<Number(res.total)+r.cost){
+          // Only one small, explicitly enabled pay-first Gift at a time.
+          if(b.pay_first!==true||r.kind!=="gift"||r.upgrade!==0||r.cost>50||r.price>55||r.price<r.cost||Number(res.total)!==0) return false;
+          // Stop zero-stock trials after any refund, pending manual reconciliation.
+          const [failed]=await tx.unsafe("select count(*) as total from shop_private.orders where kind='gift' and upgrade=0 and price<=55 and state='refunded'");
+          if(Number(failed.total)>0) return false;
+        }
         if(r.kind==="gift"){
           if(b.gift_cost!==r.cost||!integer(b.gift_limit,1)) return false;
           const [count]=await tx.unsafe("select count(*) as total from shop_private.orders where kind='gift' and gift_id=$1 and state in ('approved','delivering','review')",[r.gift_id]);
@@ -101,7 +107,7 @@ Deno.serve(async(req)=>{
       return json(out);
     }
     if(b.op==="finish"){
-      if(!str(b.charge,256)||!["fulfilled","review"].includes(b.state)) return json({error:"finish"},400);
+      if(!str(b.charge,256)||!["fulfilled","review","refunded"].includes(b.state)) return json({error:"finish"},400);
       const ok=await sql.begin(async(tx)=>{
         await tx.unsafe("set local lock_timeout='2000ms'");
         await tx.unsafe("select pg_advisory_xact_lock(176491572)");
