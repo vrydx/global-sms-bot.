@@ -11,6 +11,7 @@ import urllib.request
 import urllib.error
 import sms_test
 import premium
+import business_shop
 
 def screen(text, rows=None):
     return text, {'inline_keyboard': rows or [[{'text':'⬅️ Asosiy menyu','callback_data':'services'}]]}
@@ -266,6 +267,11 @@ def subscription_gate(chat_id,user_id,send,callback_message=None):
     return False
 
 def handle(update,send,owner=None):
+    if 'business_connection' in update:
+        connection=update['business_connection']
+        if not owner or connection.get('user',{}).get('id')==owner:
+            business_shop.remember(connection)
+        return
     if 'pre_checkout_query' in update:
         premium.precheckout(update['pre_checkout_query'],send)
         return
@@ -290,6 +296,9 @@ def handle(update,send,owner=None):
             send_menu(chat['id'],user_id,send)
             return
         if value=='noop': return
+        if value=='business_status':
+            send('sendMessage',{'chat_id':chat['id'],'text':business_shop.status(user_id,send)})
+            return
         gm=re.fullmatch(r'ginvoice:([01]):(\d{1,24}):(\d{1,6})',value)
         if gm:
             premium.gift_invoice(chat['id'],user_id,gm[2],gm[1]=='1',int(gm[3]),send)
@@ -343,6 +352,20 @@ def handle(update,send,owner=None):
         return
     if owner and user_id!=owner:
         return
+    if command in ('/business','/mycollectibles','/paymentstatus','/nftinfo'):
+        if command=='/business':
+            text,markup=business_shop.status(user_id,send),None
+        elif command=='/mycollectibles':
+            text,markup=business_shop.collectibles(user_id,send)
+        elif command=='/nftinfo':
+            parts=msg['text'].strip().split(maxsplit=1)
+            text,markup=business_shop.unique_info(parts[1] if len(parts)>1 else '',send)
+        else:
+            text,markup=premium.payment_status(user_id,send),None
+        payload={'chat_id':chat['id'],'text':text}
+        if markup: payload['reply_markup']=markup
+        send('sendMessage',payload)
+        return
     if command in ('/paysupport','/terms'):
         if command=='/paysupport':
             text,markup=view('paysupport',chat['id'],user_id)
@@ -362,7 +385,9 @@ def handle(update,send,owner=None):
     if selection=='services':
         send_menu(chat['id'],user_id,send)
         return
-    if selection in ('gift','nft'):
+    if selection=='billing':
+        text,markup=premium.payment_status(user_id,send),{'inline_keyboard':[[{'text':'🔗 Business ulash','callback_data':'business_status'}],[{'text':'⬅️ Asosiy menyu','callback_data':'services'}]]}
+    elif selection in ('gift','nft'):
         text,markup=premium.gift_page(send,selection=='nft')
     else:
         text,markup=view(selection,chat['id'],user_id)
