@@ -7,7 +7,7 @@ import time
 from contextlib import contextmanager
 
 COSTS={3:1000,6:1500,12:2500}
-TERMS=('Premium faqat to‘lov qilgan Telegram akkauntiga yuboriladi. '
+TERMS=('Premium va sovg‘alar faqat to‘lov qilgan Telegram akkauntiga yuboriladi. '
        'Narx Telegram Starsda ko‘rsatiladi. To‘lovdan oldin muddat va narxni tekshiring. '
        'Yetkazilmagan yoki muammoli buyurtma bo‘yicha /paysupport orqali sotuvchiga murojaat qiling. '
        'Nizolar va qaytarish so‘rovlari sotuvchi tomonidan ko‘rib chiqiladi.')
@@ -23,15 +23,28 @@ def db_path():
         return None
     return os.path.join(directory,'premium.sqlite3')
 
+def markup_percent():
+    try:
+        value=int(os.getenv('SHOP_MARKUP_PERCENT','10'))
+        return value if 0<=value<=200 else None
+    except ValueError:
+        return None
+
+def sale_price(cost):
+    pct=markup_percent()
+    if pct is None or not isinstance(cost,int) or cost<=0:
+        raise ValueError('Invalid price configuration')
+    return (cost*(100+pct)+99)//100
+
 def prices():
     try:
-        result={m:int(os.getenv('PREMIUM_PRICE_'+str(m),'')) for m in COSTS}
+        result={m:int(os.getenv('PREMIUM_PRICE_'+str(m)) or sale_price(cost)) for m,cost in COSTS.items()}
         return result if all(COSTS[m]<=p<=100000 for m,p in result.items()) else {}
     except ValueError:
         return {}
 
 def enabled():
-    return bool(os.getenv('PREMIUM_SALES_ENABLED')=='1' and db_path() and support() and prices())
+    return bool(os.getenv('PREMIUM_SALES_ENABLED')=='1' and db_path() and support() and prices() and markup_percent() is not None)
 
 @contextmanager
 def ledger():
@@ -46,6 +59,13 @@ def ledger():
         db.execute('CREATE TABLE IF NOT EXISTS receipts (charge TEXT PRIMARY KEY, uid INTEGER NOT NULL, payload TEXT NOT NULL, amount INTEGER NOT NULL, state TEXT NOT NULL)')
         db.execute('BEGIN IMMEDIATE')
         try:
+            columns={r['name'] for r in db.execute('PRAGMA table_info(orders)')}
+            if 'kind' not in columns:
+                db.execute("ALTER TABLE orders ADD COLUMN kind TEXT NOT NULL DEFAULT 'premium'")
+            if 'gift_id' not in columns:
+                db.execute('ALTER TABLE orders ADD COLUMN gift_id TEXT')
+            if 'upgrade' not in columns:
+                db.execute('ALTER TABLE orders ADD COLUMN upgrade INTEGER NOT NULL DEFAULT 0')
             yield db
             db.commit()
         except BaseException:
@@ -60,7 +80,7 @@ def back():
 def page():
     price=prices()
     if not enabled():
-        return ('⭐ Telegram Premium\n\n3 oy — 1000 ⭐\n6 oy — 1500 ⭐\n12 oy — 2500 ⭐\n\nYuqoridagilar Telegramning bot uchun xarajatlari, sotuv narxi emas. Avtomatik xarid hali faol emas.',
+        return ('⭐ Telegram Premium\n\n'+'\n'.join(f'{m} oy — {p} ⭐' for m,p in price.items())+'\n\nRejalashtirilgan sotuv narxlari. To‘lov hozircha faol emas.',
                 {'inline_keyboard':[[{'text':'Rasmiy Premium','url':'https://telegram.org/faq_premium'}],back()]})
     return ('⭐ Telegram Premium\n\nO‘zingiz uchun obuna muddatini tanlang. To‘lov Telegram Stars orqali.',
             {'inline_keyboard':[[{'text':f'{m} oy — {p} ⭐','callback_data':f'premium_plan:{m}'}] for m,p in price.items()]+[back()]})
@@ -85,6 +105,89 @@ def invoice(chat_id,uid,months,price,send):
          'payload':token,'provider_token':'','currency':'XTR',
          'prices':[{'label':f'Premium {months} oy','amount':price}],'start_parameter':secrets.token_hex(12)})
 
+def gift_catalog(send,upgrade=False):
+    gifts=send('getAvailableGifts',{}).get('gifts',[])
+    result={}
+    for item in gifts:
+        gid=item.get('id','')
+        base=item.get('star_count',0)
+        extra=item.get('upgrade_star_count',0) if upgrade else 0
+        if not isinstance(gid,str) or not re.fullmatch(r'\d{1,24}',gid):
+            continue
+        if item.get('is_premium') or item.get('remaining_count',1)<=0 or item.get('personal_remaining_count',1)<=0:
+            continue
+        if not isinstance(base,int) or base<=0 or not isinstance(extra,int) or extra<0 or (upgrade and not extra):
+            continue
+        cost=base+extra
+        label=item.get('sticker',{}).get('emoji') or '🎁'
+        result[gid]=(cost,label,item)
+    return result
+
+def gift_page(send,upgrade=False,page=0):
+    title='💎 Kolleksion sovg‘aga yangilash huquqi' if upgrade else '🎁 Telegram Gift'
+    try:
+        catalog=gift_catalog(send,upgrade)
+        items=list(catalog.items())
+        pages=max(1,(len(items)+7)//8)
+        page=max(0,min(page,pages-1))
+        rows=[]
+        for gid,(cost,label,item) in items[page*8:(page+1)*8]:
+            rows.append([{'text':f'{label} — {sale_price(cost)} ⭐','callback_data':f'gplan:{int(upgrade)}:{gid}'}])
+        nav=[]
+        if page: nav.append({'text':'◀️','callback_data':f'gpage:{int(upgrade)}:{page-1}'})
+        if page+1<pages: nav.append({'text':'▶️','callback_data':f'gpage:{int(upgrade)}:{page+1}'})
+        if nav: rows.append(nav)
+        text=title+'\n\n'+('Mavjud sovg‘alar va narxlar:' if items else 'Hozir mos sovg‘alar topilmadi.')
+        if upgrade:
+            text+='\nYangilash xarajati oldindan to‘lanadi. Aniq NFT yoki blokcheynga chiqarish kafolatlanmaydi; yangilashni oluvchi Telegramda bajaradi.'
+        if not enabled():
+            text+='\n\nTo‘lov hali faol emas. Narxlar ma’lumot uchun.'
+        rows.append(back())
+        return text,{'inline_keyboard':rows}
+    except Exception:
+        return title+'\n\nTelegram katalogini olish imkoni bo‘lmadi. Keyinroq qayta urinib ko‘ring.',{'inline_keyboard':[back()]}
+
+def gift_plan(send,gid,upgrade):
+    if not enabled():
+        return gift_page(send,upgrade)
+    item=gift_catalog(send,upgrade).get(gid)
+    if not item:
+        return gift_page(send,upgrade)
+    cost,label,_=item
+    price=sale_price(cost)
+    title='Yangilash huquqli sovg‘a' if upgrade else 'Telegram Gift'
+    return (f'{label} {title}\nNarx: {price} ⭐\n\n'+TERMS+
+        ('\nKolleksion yangilashni oluvchi bajaradi; aniq NFT kafolatlanmaydi.' if upgrade else '')+
+        '\n\nDavom etish orqali shartlarga rozilik bildirasiz.',
+        {'inline_keyboard':[[{'text':'✅ Roziman, to‘lovga o‘tish','callback_data':f'ginvoice:{int(upgrade)}:{gid}:{price}'}],
+        [{'text':'⬅️ Sovg‘alar','callback_data':'nft' if upgrade else 'gift'}]]})
+
+def gift_invoice(chat_id,uid,gid,upgrade,price,send):
+    if chat_id!=uid or not enabled():
+        return send('sendMessage',{'chat_id':chat_id,'text':'Savdo hali faol emas.'})
+    item=gift_catalog(send,upgrade).get(gid)
+    if not item or sale_price(item[0])!=price or price>100000:
+        return send('sendMessage',{'chat_id':chat_id,'text':'Sovg‘a narxi yoki mavjudligi o‘zgargan. Qayta tanlang.'})
+    cost,label,_=item
+    token='gift:'+secrets.token_urlsafe(24)
+    with ledger() as db:
+        db.execute('INSERT INTO orders (id,uid,months,price,cost,created,state,kind,gift_id,upgrade) VALUES (?,?,?,?,?,?,?,?,?,?)',
+                   (token,uid,0,price,cost,int(time.time()),'new','gift',gid,int(upgrade)))
+    title='Yangilash huquqli sovg‘a' if upgrade else 'Telegram Gift'
+    send('sendInvoice',{'chat_id':chat_id,'title':title,'description':'Sovg‘a to‘lovdan keyin shu akkauntga yuboriladi. Yangilash tanlangan bo‘lsa, uning xarajati oldindan to‘lanadi.',
+         'payload':token,'provider_token':'','currency':'XTR','prices':[{'label':label+' '+title,'amount':price}],'start_parameter':secrets.token_hex(12)})
+
+def gift_available(row,db,send):
+    if row['kind']=='premium':
+        return True
+    if row['kind']!='gift': return False
+    item=gift_catalog(send,bool(row['upgrade'])).get(row['gift_id'])
+    if not item or item[0]!=row['cost']:
+        return False
+    reserved=db.execute("SELECT COUNT(*) FROM orders WHERE kind='gift' AND gift_id=? AND state IN ('approved','delivering','review')",(row['gift_id'],)).fetchone()[0]
+    raw=item[2]
+    return all(raw.get(key,reserved+1)>reserved for key in ('remaining_count','personal_remaining_count'))
+
 def precheckout(q,send):
     ok=False
     try:
@@ -98,7 +201,7 @@ def precheckout(q,send):
                     elif row['state']=='new' and int(time.time())-row['created']<=1800:
                         reserved=db.execute("SELECT COALESCE(SUM(cost),0) FROM orders WHERE state IN ('approved','delivering','review')").fetchone()[0]
                         balance=send('getMyStarBalance',{}).get('amount',0)
-                        if balance>=reserved+row['cost']:
+                        if balance>=reserved+row['cost'] and gift_available(row,db,send):
                             db.execute("UPDATE orders SET state='approved',query_id=? WHERE id=?",(q['id'],row['id']))
                             ok=True
     except Exception:
@@ -134,7 +237,12 @@ def payment(msg,send):
         send('sendMessage',{'chat_id':uid,'text':'To‘lov qabul qilingan, buyurtma tekshiruvga yuborildi. /paysupport orqali murojaat qiling.'})
         return
     try:
-        delivered=send('giftPremiumSubscription',{'user_id':uid,'month_count':row['months'],'star_count':row['cost']})
+        if row['kind']=='gift':
+            delivered=send('sendGift',{'user_id':uid,'gift_id':row['gift_id'],'pay_for_upgrade':bool(row['upgrade'])})
+        elif row['kind']=='premium':
+            delivered=send('giftPremiumSubscription',{'user_id':uid,'month_count':row['months'],'star_count':row['cost']})
+        else:
+            delivered=False
         state='fulfilled' if delivered is True else 'review'
     except Exception:
         # A timeout may mean the gift was actually delivered. Never retry automatically
@@ -143,15 +251,15 @@ def payment(msg,send):
     with ledger() as db:
         db.execute('UPDATE receipts SET state=? WHERE charge=?',(state,charge))
         db.execute('UPDATE orders SET state=? WHERE id=?',(state,payload))
-    send('sendMessage',{'chat_id':uid,'text':('✅ Premium yuborildi! Muddat: '+str(row['months'])+' oy.' if state=='fulfilled' else 'To‘lov qayd etildi. Yetkazilish tekshiruvda. /paysupport orqali murojaat qiling.')})
+    send('sendMessage',{'chat_id':uid,'text':(('✅ Sovg‘a yuborildi!' if row['kind']=='gift' else '✅ Premium yuborildi! Muddat: '+str(row['months'])+' oy.') if state=='fulfilled' else 'To‘lov qayd etildi. Yetkazilish tekshiruvda. /paysupport orqali murojaat qiling.')})
 
 def orders(uid):
     if not db_path():
-        return '📋 Premium buyurtmalari\n\nDoimiy buyurtma bazasi hali ulanmagan.'
+        return '📋 Raqamli xizmatlar buyurtmalari\n\nDoimiy buyurtma bazasi hali ulanmagan.'
     with ledger() as db:
-        records=db.execute('SELECT months,price,state FROM orders WHERE uid=? ORDER BY created DESC LIMIT 10',(uid,)).fetchall()
+        records=db.execute('SELECT months,price,state,kind,upgrade FROM orders WHERE uid=? ORDER BY created DESC LIMIT 10',(uid,)).fetchall()
     labels={'new':'To‘lov kutilmoqda','approved':'To‘lov tasdig‘i kutilmoqda','delivering':'Tekshiruvda','fulfilled':'Bajarildi','review':'Tekshiruvda'}
-    return '📋 Premium buyurtmalari\n\n'+('\n'.join(f"{r['months']} oy — {r['price']} ⭐ — {labels.get(r['state'],r['state'])}" for r in records) or 'Buyurtma yo‘q.')
+    return '📋 Raqamli xizmatlar buyurtmalari\n\n'+('\n'.join(f"{('Kolleksion yangilashli Gift' if r['upgrade'] else 'Gift') if r['kind']=='gift' else str(r['months'])+' oy Premium'} — {r['price']} ⭐ — {labels.get(r['state'],r['state'])}" for r in records) or 'Buyurtma yo‘q.')
 
 def support_text():
     contact=support()
