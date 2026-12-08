@@ -7,22 +7,11 @@ services:
     region: frankfurt
     plan: free
     numInstances: 1
-    buildCommand: pip install 'psycopg[binary]>=3.3,<4' && python -m py_compile bot.py web.py premium.py sms_test.py
+    buildCommand: pip install 'psycopg[binary]==3.3.9' && python -m py_compile bot.py web.py premium.py sms_test.py banner.py
     startCommand: python web.py
     healthCheckPath: /healthz
     envVars:
-      - key: PREMIUM_DATABASE_URL
-        fromDatabase:
-          name: shop-orders-trial
-          property: connectionString
       - key: PREMIUM_DB_MODE
         value: trial
       - key: PREMIUM_SALES_ENABLED
         value: '0'
-      - key: SHOP_MARKUP_PERCENT
-        value: '10'
-databases:
-  - name: shop-orders-trial
-    plan: free
-    region: frankfurt
-    ipAllowList: []
