@@ -55,7 +55,7 @@ def send_menu(chat_id,user_id,send):
     base=(os.getenv('PUBLIC_BASE_URL') or os.getenv('RENDER_EXTERNAL_URL') or '').rstrip('/')
     if base.startswith('https://'):
         try:
-            send('sendPhoto',{'chat_id':chat_id,'photo':base+'/banner.png','caption':caption,
+            send('sendPhoto',{'chat_id':chat_id,'photo':base+'/banner-abdullokh-davlatbek-v2.png','caption':caption,
                               'parse_mode':'HTML','reply_markup':markup})
             return
         except TelegramError:
