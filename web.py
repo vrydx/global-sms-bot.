@@ -243,6 +243,12 @@ def main():
                     print('YuPay: verified '+str(len(catalog))+' brands and '+str(sum(len(entry[2]) for entry in catalog.values()))+' eligible listings',flush=True)
                     telegram=[entry for entry in catalog.values() if 'telegram' in (entry[0]+' '+entry[1]).casefold()]
                     print('YuPay: Telegram catalog '+str(len(telegram))+' brands, '+str(sum(len(entry[2]) for entry in telegram))+' eligible listings',flush=True)
+                    games=bot.game_catalog(bot.yupay_get('/catalog',yupay_key))
+                    print('Game-only catalog: '+str(len(games))+' brands and '+str(sum(len(entry[2]) for entry in games.values()))+' listings',flush=True)
+                    for label,slug,items in sorted(games.values(),key=lambda entry:entry[1]):
+                        if any(slug==prefix or slug.startswith(prefix+'-') for prefix in ('pubg','mobile-legends','mlbb','free-fire','garena-free-fire')):
+                            print('Game catalog: '+slug+'; '+str(len(items))+' packages',flush=True)
+                    print('Game catalog: Amazon excluded='+str(not any('amazon' in entry[1] for entry in games.values())),flush=True)
                 except Exception as error:
                     reason=str(error) if type(error) is ValueError and str(error) in ('YUPAY_TOO_LARGE','YUPAY_INVALID_JSON','YUPAY_INVALID_OBJECT','YUPAY_BRANDS_MISSING') else type(error).__name__
                     print('YuPay: verification failed ('+reason+'; HTTP '+str(getattr(error,'code','unknown'))+')',flush=True)
@@ -301,6 +307,8 @@ def main():
                     {'command':'donat','description':'Barcha o‘yinlar — Donat Market'},
                     {'command':'profile','description':'Mening profilim'},
                     {'command':'wallet','description':'Hamyon va xaridlar'},
+                    {'command':'tonwallet','description':'Tonkeeper ochiq hamyon balansi'},
+                    {'command':'tokens','description':'TON tokenlari balansi'},
                     {'command':'deposit','description':'Admin depozitlari'},
                     {'command':'stars','description':'Rasmiy Stars olish'},
                     {'command':'orders','description':'Buyurtmalarim'},
