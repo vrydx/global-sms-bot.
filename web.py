@@ -14,9 +14,109 @@ import shop_selftest
 import ton_market
 import stars_resale
 
+def hamyon_verify_once():
+    """Operator-requested, short-lived unpaid diagnostic only; no delivery or card charge."""
+    import urllib.request
+    import urllib.error
+    import urllib.parse
+    from decimal import Decimal
+    if os.getenv('HAMYON_PAYMENTS_ENABLED')!='0':
+        return
+    nonce=os.getenv('HAMYON_VERIFY_NONCE','')
+    deadline=os.getenv('HAMYON_VERIFY_UNTIL','')
+    if not re.fullmatch(r'[a-f0-9]{16}',nonce) or not deadline.isdecimal():
+        return
+    now=time.time()
+    if not now<int(deadline)<=now+600:
+        return
+    shop=os.getenv('HAMYON_SHOP_ID','')
+    key=os.getenv('HAMYON_SHOP_KEY','')
+    if not re.fullmatch(r'[A-Za-z0-9_-]{1,100}',shop) or not key:
+        print('HamyonAPI verification: credentials missing',flush=True)
+        return
+    # One request per verification nonce in this running instance; never retry creation.
+    try:
+        fd=os.open('/tmp/hamyon-verify-'+nonce,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+        os.close(fd)
+    except FileExistsError:
+        return
+    except OSError:
+        print('HamyonAPI verification: one-shot guard unavailable',flush=True)
+        return
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self,*args,**kwargs):
+            return None
+    opener=urllib.request.build_opener(NoRedirect())
+    def call(path,payload=None):
+        req=urllib.request.Request('https://hamyon-api.uz'+path,
+            data=None if payload is None else json.dumps(payload).encode(),
+            headers={'Accept':'application/json','Content-Type':'application/json'},
+            method='GET' if payload is None else 'POST')
+        try:
+            with opener.open(req,timeout=6) as response:
+                raw=response.read(65537)
+        except urllib.error.HTTPError as error:
+            raw=error.read(65537)
+            if len(raw)>65536: raise ValueError('Response too large')
+            try:
+                data=json.loads(raw)
+            except Exception:
+                raise error
+            if isinstance(data,dict):
+                return data,error.code
+            raise error
+        if len(raw)>65536: raise ValueError('Response too large')
+        data=json.loads(raw)
+        if not isinstance(data,dict): raise ValueError('Response schema invalid')
+        return data,200
+    def classify(data):
+        # Never print arbitrary provider messages, keys, IDs or card numbers.
+        parts=[data.get(k) for k in ('error','message','detail','code','status')]
+        value=' '.join(str(p)[:500] for p in parts if p is not None).lower()
+        if re.search(r'invalid.{0,20}(key|shop)|shop.{0,20}(invalid|not found)|unauthor|wrong.{0,20}key|kalit|неверн.{0,20}ключ',value):
+            return 'shop credentials rejected'
+        if re.search(r'card|karta|session|sessiya|telegram|карта|карт|сессия',value):
+            return 'card or Telegram session not ready'
+        if re.search(r'subscri|tarif|limit|quota|obuna|inactive|faol|expired',value):
+            return 'shop inactive or limit reached'
+        if re.search(r'amount|summa|сумм',value):
+            return 'test amount rejected'
+        return 'provider did not confirm payment request'
+    creds={'shop_id':shop,'shop_key':key}
+    # A deliberately unpublished amount; no bank transfer or charge is initiated.
+    amount=10137
+    try:
+        result,http=call('/payment/create',{**creds,'amount':amount,'order_id':'verification-'+nonce})
+        data=result.get('data') if isinstance(result.get('data'),dict) else result
+        pid=data.get('payment_id')
+        if isinstance(pid,int) and not isinstance(pid,bool): pid=str(pid)
+        if not isinstance(pid,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}',pid):
+            print('HamyonAPI verification: HTTP '+str(http)+'; '+classify(result),flush=True)
+            return
+        if http!=200 or result.get('success') is False or result.get('ok') is False or data.get('status') in ('error','failed'):
+            print('HamyonAPI verification: payment response ambiguous; no fulfillment attempted',flush=True)
+        else:
+            print('HamyonAPI verification: authenticated; unpaid diagnostic request created',flush=True)
+        # Cancel immediately; do not expose the payment details or send payment instructions.
+        try:
+            cancelled,code=call('/payment/cancel',{**creds,'payment_id':pid})
+            nested=cancelled.get('data') if isinstance(cancelled.get('data'),dict) else cancelled
+            confirmed=nested.get('status') in ('cancel','cancelled','canceled')
+            if not confirmed:
+                state,code=call('/payment/status?'+urllib.parse.urlencode({'payment_id':pid}))
+                state=state.get('data') if isinstance(state.get('data'),dict) else state
+                confirmed=state.get('status') in ('cancel','cancelled','canceled')
+            print('HamyonAPI verification: cancellation '+('confirmed' if confirmed else 'not confirmed; unpaid request expires per provider policy'),flush=True)
+        except Exception as error:
+            print('HamyonAPI verification: cancellation unconfirmed ('+type(error).__name__+'); no transfer requested',flush=True)
+    except Exception as error:
+        print('HamyonAPI verification: unavailable ('+type(error).__name__+'; HTTP '+str(getattr(error,'code','unknown'))+')',flush=True)
+
+
 def main():
     # Isolated mocks only: this checks checkout logic without Telegram calls or spending.
     print(shop_selftest.run(),flush=True)
+    hamyon_verify_once()
     token = os.environ.get('TELEGRAM_BOT_TOKEN','').strip()
     if token and not re.fullmatch(r'\d+:[A-Za-z0-9_-]+',token):
         raise SystemExit('Invalid TELEGRAM_BOT_TOKEN.')
