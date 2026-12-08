@@ -154,7 +154,13 @@ def handle(update,send,owner=None):
             send('sendMessage',{'chat_id':chat['id'],'text':demo_code()})
             return
         text,markup=view(value,chat['id'],user_id)
-        send('editMessageText',{'chat_id':chat['id'],'message_id':msg['message_id'],'text':text,'reply_markup':markup})
+        if 'inline_keyboard' in markup and msg.get('message_id'):
+            try:
+                send('editMessageText',{'chat_id':chat['id'],'message_id':msg['message_id'],'text':text,'reply_markup':markup})
+                return
+            except TelegramError:
+                pass
+        send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
         return
 
     msg=update.get('message',{})
