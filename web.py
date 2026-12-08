@@ -87,6 +87,7 @@ def main():
             if urlparse(base).scheme!='https' or not urlparse(base).netloc:
                 raise SystemExit('Set PUBLIC_BASE_URL to your HTTPS service URL.')
             identity=send('getMe')
+            bot.prepare_join_links(send,identity['id'])
             # Read-only diagnostics; do not create invoices or spend Stars at startup.
             print('Shop ledger: '+premium.store_health(),flush=True)
             try:
