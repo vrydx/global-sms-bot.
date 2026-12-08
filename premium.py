@@ -43,11 +43,54 @@ def prices():
     except ValueError:
         return {}
 
+def database_url():
+    return os.getenv('PREMIUM_DATABASE_URL','').strip()
+
+def store_configured():
+    return bool(database_url() or db_path())
+
 def enabled():
-    return bool(os.getenv('PREMIUM_SALES_ENABLED')=='1' and db_path() and support() and prices() and markup_percent() is not None)
+    # A temporary or unverified database may be used only for connection testing.
+    durable=bool(db_path() or (database_url() and os.getenv('PREMIUM_DB_MODE')=='durable'))
+    return bool(os.getenv('PREMIUM_SALES_ENABLED')=='1' and durable and support() and prices() and markup_percent() is not None)
+
+class PgLedger:
+    def __init__(self, connection):
+        self.connection=connection
+    def execute(self, sql, args=()):
+        return self.connection.execute(sql.replace('?', '%s'),args)
+
+@contextmanager
+def postgres_ledger():
+    import psycopg
+    from psycopg.rows import dict_row
+    with psycopg.connect(database_url(),connect_timeout=3,row_factory=dict_row) as connection:
+        connection.execute("SET LOCAL lock_timeout = '2000ms'")
+        connection.execute("SET LOCAL statement_timeout = '4000ms'")
+        connection.execute('SELECT pg_advisory_xact_lock(176491572)')
+        connection.execute("CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY, uid BIGINT NOT NULL, months INTEGER NOT NULL, price INTEGER NOT NULL, cost INTEGER NOT NULL, created BIGINT NOT NULL, state TEXT NOT NULL, query_id TEXT, charge TEXT UNIQUE, kind TEXT NOT NULL DEFAULT 'premium', gift_id TEXT, upgrade INTEGER NOT NULL DEFAULT 0)")
+        connection.execute('CREATE TABLE IF NOT EXISTS receipts (charge TEXT PRIMARY KEY, uid BIGINT NOT NULL, payload TEXT NOT NULL, amount INTEGER NOT NULL, state TEXT NOT NULL)')
+        yield PgLedger(connection)
+
+def store_health():
+    if not store_configured():
+        return 'Buyurtmalar bazasi ulanmagan.'
+    try:
+        with ledger() as db:
+            db.execute('SELECT 1').fetchone()
+        if database_url() and os.getenv('PREMIUM_DB_MODE')!='durable':
+            return 'Sinov bazasi ulangan. Haqiqiy to‘lovlar o‘chirilgan.'
+        return 'Buyurtmalar bazasi ulangan.'
+    except Exception:
+        return 'Buyurtmalar bazasiga ulanib bo‘lmadi. Administratorga murojaat qiling.'
+
 
 @contextmanager
 def ledger():
+    if database_url():
+        with postgres_ledger() as db:
+            yield db
+        return
     path=db_path()
     if not path: raise RuntimeError('Persistent order store not configured')
     db=sqlite3.connect(path,timeout=2,isolation_level=None)
@@ -193,7 +236,7 @@ def gift_available(row,db,send):
     item=gift_catalog(send,bool(row['upgrade'])).get(row['gift_id'])
     if not item or item[0]!=row['cost']:
         return False
-    reserved=db.execute("SELECT COUNT(*) FROM orders WHERE kind='gift' AND gift_id=? AND state IN ('approved','delivering','review')",(row['gift_id'],)).fetchone()[0]
+    reserved=db.execute("SELECT COUNT(*) AS total FROM orders WHERE kind='gift' AND gift_id=? AND state IN ('approved','delivering','review')",(row['gift_id'],)).fetchone()['total']
     raw=item[2]
     return all(raw.get(key,reserved+1)>reserved for key in ('remaining_count','personal_remaining_count'))
 
@@ -208,7 +251,7 @@ def precheckout(q,send):
                     if row['state']=='approved' and row['query_id']==q['id']:
                         ok=True
                     elif row['state']=='new' and int(time.time())-row['created']<=1800:
-                        reserved=db.execute("SELECT COALESCE(SUM(cost),0) FROM orders WHERE state IN ('approved','delivering','review')").fetchone()[0]
+                        reserved=db.execute("SELECT COALESCE(SUM(cost),0) AS total FROM orders WHERE state IN ('approved','delivering','review')").fetchone()['total']
                         balance=send('getMyStarBalance',{}).get('amount',0)
                         if balance>=reserved+row['cost'] and gift_available(row,db,send):
                             db.execute("UPDATE orders SET state='approved',query_id=? WHERE id=?",(q['id'],row['id']))
@@ -229,7 +272,7 @@ def payment(msg,send):
     charge=data['telegram_payment_charge_id']
     payload=data['invoice_payload']
     amount=data['total_amount']
-    if not db_path():
+    if not store_configured():
         # Never attempt a gift when the durable receipt store is unavailable.
         # Fail the webhook so Telegram may retry the update.
         raise RuntimeError('Paid update requires persistent order store')
@@ -263,10 +306,13 @@ def payment(msg,send):
     send('sendMessage',{'chat_id':uid,'text':(('✅ Sovg‘a yuborildi!' if row['kind']=='gift' else '✅ Premium yuborildi! Muddat: '+str(row['months'])+' oy.') if state=='fulfilled' else 'To‘lov qayd etildi. Yetkazilish tekshiruvda. /paysupport orqali murojaat qiling.')})
 
 def orders(uid):
-    if not db_path():
+    if not store_configured():
         return '📋 Raqamli xizmatlar buyurtmalari\n\nDoimiy buyurtma bazasi hali ulanmagan.'
-    with ledger() as db:
-        records=db.execute('SELECT months,price,state,kind,upgrade FROM orders WHERE uid=? ORDER BY created DESC LIMIT 10',(uid,)).fetchall()
+    try:
+        with ledger() as db:
+            records=db.execute('SELECT months,price,state,kind,upgrade FROM orders WHERE uid=? ORDER BY created DESC LIMIT 10',(uid,)).fetchall()
+    except Exception:
+        return '📋 Buyurtmalar bazasi vaqtincha mavjud emas. /paysupport orqali murojaat qiling.'
     labels={'new':'To‘lov kutilmoqda','approved':'To‘lov tasdig‘i kutilmoqda','delivering':'Tekshiruvda','fulfilled':'Bajarildi','review':'Tekshiruvda'}
     return '📋 Raqamli xizmatlar buyurtmalari\n\n'+('\n'.join(f"{('Kolleksion yangilashli Gift' if r['upgrade'] else 'Gift') if r['kind']=='gift' else str(r['months'])+' oy Premium'} — {r['price']} ⭐ — {labels.get(r['state'],r['state'])}" for r in records) or 'Buyurtma yo‘q.')
 
