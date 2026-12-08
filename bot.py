@@ -1,5 +1,5 @@
 """Country directory for public SMS website links; never reads inboxes or OTPs."""
-import json, os, re, urllib.request, urllib.error
+import json, os, re, secrets, urllib.request, urllib.error
 COUNTRIES = dict(x.split(':',1) for x in '''ar:Argentina at:Austria au:Australia bd:Bangladesh be:Belgium br:Brazil ca:Canada ch:Switzerland cl:Chile cn:China co:Colombia cz:Czechia de:Germany dk:Denmark ee:Estonia eg:Egypt es:Spain fi:Finland fr:France gb:United_Kingdom ge:Georgia hk:Hong_Kong hr:Croatia id:Indonesia ie:Ireland il:Israel in:India ir:Iran it:Italy jp:Japan kr:South_Korea kz:Kazakhstan lt:Lithuania lv:Latvia mm:Myanmar mo:Macao mu:Mauritius mx:Mexico my:Malaysia ng:Nigeria nl:Netherlands no:Norway nz:New_Zealand pe:Peru ph:Philippines pk:Pakistan pl:Poland pr:Puerto_Rico pt:Portugal ro:Romania rs:Serbia ru:Russia se:Sweden sg:Singapore th:Thailand tl:Timor-Leste tr:Turkey tw:Taiwan ua:Ukraine us:United_States ve:Venezuela vn:Vietnam za:South_Africa'''.split())
 COUNTRIES = {k:v.replace('_',' ') for k,v in COUNTRIES.items()}
 SOURCES = {k: [] for k in COUNTRIES}
@@ -30,7 +30,7 @@ add('Temp Number', 'https://www.temp-number.com/countries/?country={}', 'gb us c
 add('SMS Receive Free', 'https://www.smsreceivefree.com/country/{}', 'ca us', {'ca':'canada','us':'usa'})
 ORDER = sorted(COUNTRIES,key=COUNTRIES.get)
 PAGE_SIZE = 12
-WARNING = 'Public SMS inboxes are shared and are not private. Do not send sensitive messages or account verification codes to them. This directory never reads or forwards SMS or OTPs.'
+WARNING = 'Public SMS inboxes are shared and are not private. Do not send sensitive messages or account verification codes to them. This directory never reads or forwards real SMS or OTPs.'
 
 def flag(code):
     return ''.join(chr(127397+ord(c)) for c in code.upper())
@@ -45,6 +45,7 @@ def menu(page=0):
     if page: nav.append({'text':'< Previous','callback_data':f'page:{page-1}'})
     if page+1<pages: nav.append({'text':'Next >','callback_data':f'page:{page+1}'})
     if nav: rows.append(nav)
+    rows.append([{'text':'Generate demo OTP','callback_data':'demo_otp'}])
     return f'Country directory | {len(ORDER)} countries and territories\nPage {page+1}/{pages}\nChoose a country or type its name.\n\n'+WARNING, {'inline_keyboard':rows}
 
 def country_view(code):
@@ -52,6 +53,10 @@ def country_view(code):
     buttons=[[{'text':name,'url':url}] for name,url in items]
     buttons.append([{'text':'< All countries','callback_data':f'page:{ORDER.index(code)//PAGE_SIZE}'}])
     return f'{flag(code)} {COUNTRIES[code]}\n{len(items)} directory links (not live-verified).\n\n'+WARNING, {'inline_keyboard':buttons}
+
+def demo_otp():
+    code = f'{secrets.randbelow(1000000):06d}'
+    return f'DEMO ONLY - not a real SMS\n\nExample OTP: {code}\n\nGenerated locally for testing. This code cannot verify any account.'
 
 def match_country(text):
     t=text.strip().lower()
@@ -80,6 +85,9 @@ def handle(update, send, owner=None):
         chat=msg.get('chat',{})
         if chat.get('type')!='private' or (owner and callback.get('from',{}).get('id')!=owner): return
         value=callback.get('data','')
+        if value == 'demo_otp':
+            send('sendMessage', {'chat_id':chat['id'], 'text':demo_otp()})
+            return
         if value.startswith('country:') and value[8:] in COUNTRIES: text,markup=country_view(value[8:])
         elif re.fullmatch(r'page:\d{1,3}',value): text,markup=menu(int(value[5:]))
         else: return
@@ -93,6 +101,9 @@ def handle(update, send, owner=None):
         send('sendMessage',{'chat_id':chat['id'],'text':f"Your Telegram user ID: {msg.get('from',{}).get('id',chat['id'])}"})
         return
     if owner and msg.get('from',{}).get('id')!=owner: return
+    if text and text.split(maxsplit=1)[0].split('@',1)[0].lower() == '/testotp':
+        send('sendMessage', {'chat_id':chat['id'], 'text':demo_otp()})
+        return
     code=match_country(text)
     text,markup=country_view(code) if code else menu()
     send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
