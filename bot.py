@@ -362,6 +362,10 @@ def handle(update,send,owner=None):
             send_menu(chat['id'],user_id,send)
             return
         if value=='noop': return
+        if value=='resalebuy':
+            text='🛒 Kolleksion sovg‘a xaridi\n\nTelegram profilingizdagi Gifts → Collectibles bo‘limidan kerakli kolleksiyani tanlang. Resale ro‘yxatida aniq NFT va yakuniy Stars narxini tekshirib xarid qiling. Bu bot faqat bozor narxlarini ko‘rsatadi; tayyor NFT uchun to‘lov olmaydi.'
+            send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':{'inline_keyboard':[[{'text':'⬅️ Resale','callback_data':'resale:0'}],[{'text':'🎁 Botdagi Giftlar','callback_data':'gpage:0:0'}]]}})
+            return
         resale=re.fullmatch(r'resale:(\d{1,4})',value)
         if resale:
             text,markup=stars_resale.page(send,int(resale[1]))
