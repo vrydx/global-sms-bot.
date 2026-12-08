@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 import bot
 import sms_test
+import banner
 
 def main():
     token = os.environ.get('TELEGRAM_BOT_TOKEN','').strip()
@@ -37,6 +38,7 @@ def main():
         def do_GET(self):
             if self.path in ('/','/healthz'):
                 self.reply(200,b'Country directory service running.\n' if token else b'Service running. Bot token not configured.\n')
+            elif self.path=='/banner.png': self.reply(200,banner.png(),'image/png')
             else: self.reply(404)
         def receive_sms_test(self):
             if not token or not sms_test.ready(): return self.reply(503)
@@ -77,6 +79,11 @@ def main():
             if urlparse(base).scheme!='https' or not urlparse(base).netloc:
                 raise SystemExit('Set PUBLIC_BASE_URL to your HTTPS service URL.')
             identity=send('getMe')
+            try:
+                send('setMyName',{'name':'DAVLATBEI | Digital Shop'})
+                send('setMyShortDescription',{'short_description':'Premium, Stars, sovg‘alar va SMM xizmatlari.'})
+            except bot.TelegramError as error:
+                print('Brand update failed: '+str(error),flush=True)
             # Keep chat history intact; disable the private-chat topic interface.
             if identity.get('has_topics_enabled'):
                 try:
@@ -97,6 +104,8 @@ def main():
                     {'command':'nft','description':'Kolleksion sovg‘alar'},
                     {'command':'paysupport','description':'To‘lov yordami'},
                     {'command':'terms','description':'Xarid shartlari'},
+                    {'command':'smm','description':'SMM xizmatlari'},
+                    {'command':'channel','description':'Rasmiy kanal'},
                     {'command':'id','description':'Telegram ID'},
                 ]
                 send('setMyCommands', {'commands':commands})
