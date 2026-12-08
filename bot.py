@@ -1,5 +1,6 @@
 """Uzbek-language bot for authorized private SMS transport testing."""
 import json
+import html
 import os
 import re
 import time
@@ -19,9 +20,10 @@ MAIN_KEYS = [
     ['👤 Mening hisobim', '💳 Hisob to‘ldirish'],
     ['⭐ Premium', '🌟 Stars'],
     ['🎁 Gift', '💎 NFT'],
+    ['📣 SMM xizmatlari', '📢 Kanalimiz'],
     ['📚 Qo‘llanma', '☎️ Murojaat'],
 ]
-KEY_VIEWS = dict(zip(sum(MAIN_KEYS, []), ['servers','orders','account','billing','premium','stars','gift','nft','guide','support']))
+KEY_VIEWS = dict(zip(sum(MAIN_KEYS, []), ['servers','orders','account','billing','premium','stars','gift','nft','smm','channel','guide','support']))
 
 REGIONS = [
     ('uz','🇺🇿 O‘zbekiston'),('kg','🇰🇬 Qirg‘iziston'),('ge','🇬🇪 Gruziya'),
@@ -36,11 +38,51 @@ REGIONS = [
 REGION_MAP=dict(REGIONS)
 
 def main_menu(user_id):
+    status='Faol' if premium.enabled() else 'Hozircha faol emas'
     return (
-        f'🏠 Siz asosiy menyudasiz!\n━━━━━━━━━━━━━━\n📱 Shaxsiy SMS raqamlar\n⭐ Premium • 🌟 Stars\n🎁 Gift • 💎 NFT\n📋 Hisob va buyurtmalar\n━━━━━━━━━━━━━━\n🆔 ID: {user_id}\n💰 Hisob: to‘lov tizimi ulanmagan\n\n👇 Kerakli bo‘limni tanlang!',
+        f'💎 DAVLATBEI | Digital Shop\n━━━━━━━━━━━━━━\n⭐ Premium · 🌟 Stars · 🎁 Gift\n💎 Kolleksion sovg‘alar · 📣 SMM\n━━━━━━━━━━━━━━\n🆔 ID: {user_id}\n💳 To‘lov: {status}\n\n👇 Xizmatni tanlang!',
         {'keyboard': [[{'text':x} for x in row] for row in MAIN_KEYS],
          'resize_keyboard':True,'is_persistent':True}
     )
+
+def send_menu(chat_id,user_id,send):
+    text,markup=main_menu(user_id)
+    contact=premium.support()
+    caption=html.escape(text).replace('DAVLATBEI | Digital Shop','<b>DAVLATBEI | Digital Shop</b>',1)
+    caption+='\n\n<a href="https://t.me/davlatbei">📢 Rasmiy kanal</a>'
+    if contact:
+        caption+=' · <a href="https://t.me/'+contact[1:]+'">☎️ Administrator</a>'
+    base=(os.getenv('PUBLIC_BASE_URL') or os.getenv('RENDER_EXTERNAL_URL') or '').rstrip('/')
+    if base.startswith('https://'):
+        try:
+            send('sendPhoto',{'chat_id':chat_id,'photo':base+'/banner.png','caption':caption,
+                              'parse_mode':'HTML','reply_markup':markup})
+            return
+        except TelegramError:
+            pass
+    send('sendMessage',{'chat_id':chat_id,'text':caption,'parse_mode':'HTML',
+                        'link_preview_options':{'is_disabled':True},'reply_markup':markup})
+
+SMM_SECTIONS={
+    'content':('📝 Kontent va matn','Post matnlari, kontent reja va brend ovozi bo‘yicha xizmatlar.'),
+    'design':('🎨 Dizayn','Post, banner va vizual uslub bo‘yicha xizmatlar.'),
+    'ads':('📊 Reklama strategiyasi','Rasmiy reklama kampaniyalari va auditoriya tahlili.'),
+    'audit':('🔎 Sahifa auditi','Kontent sifati, sahifa tuzilishi va rivojlanish rejasi.'),
+}
+
+def smm_page():
+    rows=[[{'text':title,'callback_data':'smm:'+key}] for key,(title,_) in SMM_SECTIONS.items()]
+    rows.append([{'text':'⬅️ Asosiy menyu','callback_data':'services'}])
+    return screen('📣 SMM xizmatlari\n\nKontent, dizayn va reklama bo‘yicha xizmatlar. Soxta obunachi, bot faolligi yoki kafolatlangan natija sotilmaydi.\nNarxlar va ijrochi hali belgilanmagan.',rows)
+
+def smm_detail(key):
+    title,description=SMM_SECTIONS[key]
+    rows=[]
+    contact=premium.support()
+    if contact:
+        rows.append([{'text':'☎️ Xizmat haqida so‘rash','url':'https://t.me/'+contact[1:]}])
+    rows.append([{'text':'⬅️ SMM','callback_data':'smm'}])
+    return screen(title+'\n\n'+description+'\n\nNarx va muddat administrator bilan kelishiladi. Hozir avtomatik buyurtma yoki to‘lov mavjud emas.',rows)
 
 def servers():
     status='sozlamalar mavjud, SMS sinovi talab etiladi' if sms_test.ready() else 'ulanmagan'
@@ -103,6 +145,9 @@ def digital_service(name):
          [{'text':'⬅️ Asosiy menyu','callback_data':'services'}]])
 
 def view(name,chat_id,user_id):
+    if name=='smm': return smm_page()
+    if name.startswith('smm:') and name[4:] in SMM_SECTIONS: return smm_detail(name[4:])
+    if name=='channel': return screen('📢 Davlatbei | Rasmiy kanal\n\nYangiliklar va e’lonlar.',[[{'text':'Kanalni ochish','url':'https://t.me/davlatbei'}],[{'text':'⬅️ Asosiy menyu','callback_data':'services'}]])
     if name=='premium': return premium.page()
     if name.startswith('premium_plan:') and name[13:].isdigit(): return premium.plan(int(name[13:]))
     if name in ('paysupport','support'):
@@ -242,8 +287,7 @@ def handle(update,send,owner=None):
                 send('editMessageText',{'chat_id':chat['id'],'message_id':msg['message_id'],'text':'✅ Obuna tasdiqlandi.'})
             except TelegramError:
                 pass
-            text,markup=main_menu(user_id)
-            send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
+            send_menu(chat['id'],user_id,send)
             return
         if value=='noop': return
         gm=re.fullmatch(r'ginvoice:([01]):(\d{1,24}):(\d{1,6})',value)
@@ -269,8 +313,7 @@ def handle(update,send,owner=None):
             premium.invoice(chat['id'],user_id,int(match[1]),int(match[2]),send)
             return
         if value=='services':
-            text,markup=main_menu(user_id)
-            send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
+            send_menu(chat['id'],user_id,send)
             return
         if value=='private_test':
             sms_test.start(chat['id'],user_id,send)
@@ -314,8 +357,11 @@ def handle(update,send,owner=None):
     if command=='/smstest':
         sms_test.start(chat['id'],user_id,send)
         return
-    screens={'/private':'private_sms','/number':'servers','/mynumbers':'private_sms','/orders':'orders','/account':'account','/help':'guide','/otp':'guide','/support':'support','/premium':'premium','/stars':'stars','/gift':'gift','/nft':'nft'}
+    screens={'/private':'private_sms','/number':'servers','/mynumbers':'private_sms','/orders':'orders','/account':'account','/help':'guide','/otp':'guide','/support':'support','/premium':'premium','/stars':'stars','/gift':'gift','/nft':'nft','/smm':'smm','/channel':'channel'}
     selection=KEY_VIEWS.get(msg['text'].strip(),screens.get(command,'services'))
+    if selection=='services':
+        send_menu(chat['id'],user_id,send)
+        return
     if selection in ('gift','nft'):
         text,markup=premium.gift_page(send,selection=='nft')
     else:
