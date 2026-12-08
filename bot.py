@@ -11,6 +11,7 @@ import urllib.error
 import premium
 import business_shop
 import ton_market
+import stars_resale
 
 def screen(text, rows=None):
     return text, {'inline_keyboard': rows or [[{'text':'⬅️ Asosiy menyu','callback_data':'services'}]]}
@@ -93,6 +94,7 @@ def digital_service(name):
 def nft_page():
     return screen('🎁 Gift va NFT market\n\nTelegramdagi barcha mavjud Giftlar Stars narxida. NFTga yangilanadigan Giftlar alohida. Noyob tayyor NFTlar TON bozoridan olinadi; ularning narxi TONda, xarid rasmiy sahifada tekshiriladi.',
         [[{'text':'🎁 Barcha Stars Giftlar','callback_data':'gpage:0:0'}],
+         [{'text':'⭐ Resale — Starsdagi NFTlar','callback_data':'resale:0'}],
          [{'text':'💎 NFTga yangilanadigan Giftlar','callback_data':'gpage:1:0'}],
          [{'text':'💎 Sotuvdagi TON NFTlar','callback_data':'tonmarket'}],
          [{'text':'💳 To‘lov holati','callback_data':'payment_status'}],
@@ -360,6 +362,21 @@ def handle(update,send,owner=None):
             send_menu(chat['id'],user_id,send)
             return
         if value=='noop': return
+        resale=re.fullmatch(r'resale:(\d{1,4})',value)
+        if resale:
+            text,markup=stars_resale.page(send,int(resale[1]))
+            if msg.get('text') and msg.get('message_id'):
+                try:
+                    send('editMessageText',{'chat_id':chat['id'],'message_id':msg['message_id'],'text':text,'reply_markup':markup})
+                    return
+                except TelegramError:
+                    pass
+            send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
+            return
+        resale_item=re.fullmatch(r'resalecard:([a-z0-9-]{1,48})',value)
+        if resale_item:
+            stars_resale.card(chat['id'],send,resale_item[1])
+            return
         if value in ('my_public_gifts','payment_status'):
             if value=='my_public_gifts':
                 text,markup=public_collectibles(user_id,send)
@@ -384,7 +401,7 @@ def handle(update,send,owner=None):
             return
         gm=re.fullmatch(r'gplan:([01]):(\d{1,24})',value)
         gp=re.fullmatch(r'gpage:([01]):(\d{1,4})',value)
-        tm=re.fullmatch(r'toncat:(cat|pepe|bear|watch):(\\d{1,2}):(\\d{1,3})',value)
+        tm=re.fullmatch(r'toncat:(cat|pepe|bear|watch):(\d{1,2}):(\d{1,3})',value)
         if tm:
             ton_market.card(chat['id'],send,tm[1],int(tm[2]),int(tm[3]))
             return
