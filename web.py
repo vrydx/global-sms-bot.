@@ -89,6 +89,7 @@ def main():
             identity=send('getMe')
             bot.prepare_join_links(send,identity['id'])
             # Read-only diagnostics; do not create invoices or spend Stars at startup.
+            print(sms_test.telnyx_status(),flush=True)
             print('Shop ledger: '+premium.store_health(),flush=True)
             try:
                 balance=send('getMyStarBalance',{}).get('amount')
