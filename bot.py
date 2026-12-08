@@ -47,11 +47,17 @@ SERVICES = {
 
 def services_menu():
     rows = [
-        [{'text': 'Free demo code', 'callback_data': 'demo_otp'}],
-        [{'text': 'Private SMS setup', 'callback_data': 'private_sms'}],
-        [{'text': 'Account help', 'callback_data': 'account_help'}],
+        [{'text': 'My private SMS number', 'callback_data': 'private_sms'}],
+        [{'text': 'OTP tests', 'callback_data': 'otp_tests'}],
+        [{'text': 'Telegram and account tools', 'callback_data': 'account_help'}],
     ]
     return ('Main menu\n\nDemo codes are for testing only. Private SMS transport test: '+('configured' if sms_test.ready() else 'not configured')+'.', {'inline_keyboard': rows})
+
+def otp_tests():
+    rows = [[{'text':'Free demo code','callback_data':'demo_otp'}],
+            [{'text':'Private SMS transport test','callback_data':'private_test'}],
+            [{'text':'Back','callback_data':'services'}]]
+    return ('OTP tests\n\nGenerate a simulated code, or test real SMS delivery to your own number. Test codes cannot verify social-media accounts.', {'inline_keyboard':rows})
 
 def account_help():
     buttons = [{'text': name, 'callback_data': 'help:'+key} for key,(name,url) in SERVICES.items()]
@@ -63,10 +69,19 @@ def platform_help(key):
     name,url = SERVICES[key]
     return (name+' - account support\n\nUse the platform\'s official verification and recovery process with a number you control. The bot does not obtain third-party login codes.', {'inline_keyboard': [[{'text': 'Official help', 'url': url}], [{'text': 'Back', 'callback_data': 'account_help'}]]})
 
-def private_sms_setup():
-    rows = [[{'text':'Start private SMS test','callback_data':'private_test'}]] if sms_test.ready() else []
+def private_sms_setup(chat_id=None, user_id=None):
+    cfg = sms_test.config()
+    rows = []
+    if not cfg:
+        text = 'My private SMS number\n\nNo number is connected. Configure a dedicated number in your own Twilio account and the Render environment. No purchase will be made by this bot.'
+        rows.append([{'text':'Twilio account console','url':'https://console.twilio.com/'}])
+    elif cfg[0] != chat_id or cfg[0] != user_id:
+        text = 'My private SMS number\n\nOnly the configured Telegram owner can view this number.'
+    else:
+        text = 'My private SMS number\n\nConfigured number: '+cfg[4]+'\nProvider: Twilio\nDelivery status: not verified until an SMS transport test succeeds.'
+        rows.append([{'text':'Start private SMS test','callback_data':'private_test'}])
     rows.append([{'text':'Back','callback_data':'services'}])
-    return ('Private SMS transport test\n\nStatus: '+('configured' if sms_test.ready() else 'provider setup required')+'.\nTests a number you control with an exact locally generated test message. No third-party OTPs or number purchases. Do not share credentials here.', {'inline_keyboard':rows})
+    return (text, {'inline_keyboard':rows})
 
 def flag(code):
     return ''.join(chr(127397+ord(c)) for c in code.upper())
@@ -129,7 +144,8 @@ def handle(update, send, owner=None):
             return
         if value == 'services': text,markup=services_menu()
         elif value == 'account_help': text,markup=account_help()
-        elif value == 'private_sms': text,markup=private_sms_setup()
+        elif value == 'private_sms': text,markup=private_sms_setup(chat['id'],callback.get('from',{}).get('id'))
+        elif value == 'otp_tests': text,markup=otp_tests()
         elif value.startswith('help:') and value[5:] in SERVICES: text,markup=platform_help(value[5:])
         elif value.startswith('country:') and value[8:] in COUNTRIES: text,markup=country_view(value[8:])
         elif re.fullmatch(r'page:\d{1,3}',value): text,markup=menu(int(value[5:]))
@@ -157,8 +173,10 @@ def handle(update, send, owner=None):
         text,markup=menu()
     elif command == '/help':
         text,markup=account_help()
-    elif command == '/private':
-        text,markup=private_sms_setup()
+    elif command in ('/private','/number'):
+        text,markup=private_sms_setup(chat['id'],msg.get('from',{}).get('id'))
+    elif command == '/otp':
+        text,markup=otp_tests()
     else:
         code=match_country(text)
         text,markup=country_view(code) if code else services_menu()
