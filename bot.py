@@ -65,6 +65,7 @@ def profile_page(user_id, owner=None, admin_only=False, identity=None):
         rows.insert(1,[{'text':'💳 Savdo holati','callback_data':'admin_health'}])
         rows.insert(2,[{'text':'💰 Portals balans','callback_data':'trader_wallet'},{'text':'💎 Portals NFTlar','callback_data':'trader_inventory'}])
         rows.insert(3,[{'text':'💳 StarsAPI kassa balansi','callback_data':'fragment_wallet'}])
+        rows.insert(4,[{'text':'💰 Provayder depozitlari','callback_data':'provider_deposits'}])
         rows.append([{'text':'🔗 Business (ixtiyoriy)','callback_data':'business_status'}])
         rows.append([{'text':'💎 Business NFTlarim','callback_data':'admin_collectibles'}])
         rows.append([{'text':'👤 Shaxsiy profil','callback_data':'account'}])
@@ -201,7 +202,7 @@ del _finance_test,_finance_refunds
 
 
 def main_menu(user_id, owner=None):
-    status='Faol' if premium.enabled() else 'To‘lovlar cheklangan'
+    status='Sinov rejimi' if premium.enabled() and premium.pilot_allowed(user_id) else 'Katalog va bepul so‘rovlar'
     rows=[
         [{'text':'🛍 Fragment Market','callback_data':'fragment','style':'primary'}],
         [{'text':'⭐ Premium','callback_data':'premium'},{'text':'🎁 Gift','callback_data':'gift'}],
@@ -213,7 +214,7 @@ def main_menu(user_id, owner=None):
         [{'text':'📚 Qo‘llanma','callback_data':'guide'},{'text':'☎️ Yordam','callback_data':'support'}],
         [{'text':'📢 Rasmiy kanal','url':'https://t.me/davlatbei'}]]
     if role_for(user_id,owner)!='user':
-        rows.append([{'text':'🛡 Admin panel','callback_data':'admin','style':'primary'}])
+        rows.append([{'text':'🛡 Admin panel','callback_data':'admin','style':'primary'},{'text':'💰 Depozitlar','callback_data':'provider_deposits'}])
     return screen('✦ Abdullokh × Davlatbek\n━━━━━━━━━━━━━━━━\n'
                   'Telegram Digital Market\n\n'
                   '⭐ Premium  •  🎁 Gift  •  💎 NFT\n'
@@ -259,6 +260,9 @@ def welcome_sticker(chat_id,send):
 
 
 def send_menu(chat_id,user_id,send,owner=None,previous=None,greet=False):
+    # Remove persistent legacy reply keyboards even when sticker greeting is throttled.
+    if previous is None:
+        send('sendMessage',{'chat_id':chat_id,'text':'✨ Menyu yangilandi.','reply_markup':{'remove_keyboard':True},'disable_notification':True})
     if greet:
         welcome_sticker(chat_id,send)
     text,markup=main_menu(user_id,owner)
@@ -337,6 +341,55 @@ def nft_decimal(value, minimum, maximum):
     if not minimum <= value <= maximum:
         raise ValueError('NFT price or rate outside configured bounds')
     return value
+
+
+_uzs_lock=threading.Lock()
+_uzs_cached=None
+
+
+def usd_uzs_rate():
+    global _uzs_cached
+    with _uzs_lock:
+        now=time.monotonic()
+        if _uzs_cached and now-_uzs_cached[0]<900:
+            return _uzs_cached[1],_uzs_cached[2]
+        try:
+            date=datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=5))).date()
+            url='https://cbu.uz/uz/arkhiv-kursov-valyut/json/USD/'+date.isoformat()+'/'
+            req=urllib.request.Request(url,headers={'Accept':'application/json','User-Agent':'DigitalMarketRates/1.0'})
+            with urllib.request.urlopen(req,timeout=4) as resp:
+                data=resp.read(64001)
+            if len(data)>64000: raise ValueError('Rate response too large')
+            rows=json.loads(data)
+            row=next(x for x in rows if isinstance(x,dict) and x.get('Ccy')=='USD')
+            rate=nft_decimal(row['Rate'],Decimal(1000),Decimal(100000))
+            nominal=nft_decimal(row['Nominal'],Decimal(1),Decimal(1000))
+            effective=datetime.datetime.strptime(row['Date'],'%d.%m.%Y').date()
+            if effective>date or (date-effective).days>7: raise ValueError('Stale rate')
+            _uzs_cached=(now,rate/nominal,effective.isoformat())
+            return _uzs_cached[1],_uzs_cached[2]
+        except Exception:
+            return None,None
+
+
+def uzs_display(usd,rate):
+    if rate is None: return 'so‘m kursi tasdiqlanmadi'
+    amount=int((Decimal(usd)*rate).to_integral_value(rounding=ROUND_CEILING))
+    return f'{amount:,}'.replace(',',' ')+' so‘m'
+
+
+def usd_sale_quote(cost,markup):
+    return Decimal(cost)*(100+Decimal(markup))/100
+
+
+def gram_uzs_rate():
+    try:
+        usd,_=usd_uzs_rate()
+        if usd is None or not os.getenv('NFT_PROVIDER_API_KEY','').strip(): return None
+        gram,_=_portals_quotes(os.environ['NFT_PROVIDER_API_KEY'].strip())
+        return usd*gram
+    except Exception:
+        return None
 
 
 def nft_quote_stars(price, usd_per_gram, markup, reserve_gram, reward_usd_per_star):
@@ -440,12 +493,15 @@ def portals_quote_page():
                       + str(example) + ' ⭐.\nBu haqiqiy bozor narxi emas. Avtomatik xarid va to‘lov yopiq.', [back])
     try:
         rate, items = _portals_quotes(key)
+        uzs,fx_date=usd_uzs_rate()
         rows = []
         for name, number, slug, price in items:
             stars = nft_quote_stars(price, rate, markup, reserve, reward)
-            rows.append([{'text': (name + ' #' + str(number))[:40] + ' · ' + str(stars) + ' ⭐',
+            display=uzs_display(usd_sale_quote((price+_NFT_WITHDRAW_FEE+reserve)*rate,markup),uzs) if uzs else str(stars)+' ⭐'
+            rows.append([{'text': (name + ' #' + str(number))[:32] + ' · ' + display,
                           'url':'https://t.me/nft/' + slug}])
         text = intro + 'Portals kursi: 1 GRAM = ' + str(rate) + ' USD.\n'
+        if uzs: text+='So‘m narxi Markaziy bank kursida ('+fx_date+'), taxminiy.\n'
         text += ('Quyidagi aniq NFTlar bozor listinglari, bot zaxirasi emas. '
                  'Narxlar o‘zgarishi mumkin. To‘lov va avtomatik yetkazish hali yopiq.' if items else
                  'Hozir yetkazishga mos listing topilmadi. To‘lov olinmaydi.')
@@ -632,11 +688,12 @@ def fragment_numbers_page(mode='sale'):
         markup=premium.markup_percent()
         if markup is None: raise ValueError('Markup unavailable')
         items=_fragment_names_live(mode,kind='number')
+        fx=gram_uzs_rate() if items else None
         lines.append(f'Ustama: {markup}%')
         for number,price in items[:8]:
             total=_username_quote(price,markup)
             display='+'+number[:3]+' '+number[3:7]+' '+number[7:]
-            lines.append(f'{display}\nBozor narxi: {price} GRAM\nUstama bilan: {total} GRAM')
+            lines.append(f'{display}\nBozor narxi: {price} GRAM\nUstama bilan: {total} GRAM'+(' ≈ '+uzs_display(total,fx) if fx else ''))
             rows.append([{'text':f'{display} • {total} GRAM','url':'https://fragment.com/number/'+number}])
         if not items: lines.append('Tasdiqlangan listing topilmadi.')
     except Exception:
@@ -679,11 +736,12 @@ def fragment_names_page(mode='sale',query=''):
     try:
         markup=premium.markup_percent()
         items=_fragment_names_live(mode,query)
+        fx=gram_uzs_rate() if items else None
         lines=['🏷 '+label,'Fragment • Ustama: '+str(markup)+'%']
         if query: lines.append('Qidiruv: @'+query)
         for username,price in items[:8]:
             total=_username_quote(price,markup)
-            lines.append(f'@{username}\n'+('Bozor narxi' if mode=='sale' else 'Auksiondagi ko‘rsatilgan narx')+f': {price} GRAM\nUstama bilan: {total} GRAM')
+            lines.append(f'@{username}\n'+('Bozor narxi' if mode=='sale' else 'Auksiondagi ko‘rsatilgan narx')+f': {price} GRAM\nUstama bilan: {total} GRAM'+(' ≈ '+uzs_display(total,fx) if fx else ''))
             rows.append([{'text':f'@{username} · {total} GRAM','callback_data':'namecard:'+mode+':'+username},
                          {'text':'Telegram','url':'https://t.me/'+username}])
         if not items: lines.append('Hozir tasdiqlangan listing topilmadi. Rasmiy sahifadan tekshiring.')
@@ -718,6 +776,8 @@ def username_card(mode,username):
         markup=premium.markup_percent()
         total=_username_quote(price,markup)
         title+=f'\nBozor narxi: {price} GRAM\nUstama: {markup}%\nHisoblangan narx: {total} GRAM\n'
+        fx=gram_uzs_rate()
+        if fx: title+='Taxminan '+uzs_display(total,fx)+'\n'
         contact=premium.support()
         if mode=='sale' and contact:
             draft=f'Assalomu alaykum. Fragment username @{username} uchun xarid so‘rovi. Hisoblangan narx: {total} GRAM. Yakuniy narx va yetkazish shartlarini tasdiqlang.'
@@ -799,6 +859,8 @@ def fragment_quote_page(product, amount, recipient):
             raise ValueError('Quote product mismatch')
         total=nft_decimal(result['total'].get('usd'),Decimal('0.000001'),Decimal(1000000))
         quote=fragment_price(total)
+        fx,fx_date=usd_uzs_rate()
+        uzs=uzs_display(usd_sale_quote(total+nft_decimal(os.getenv('FRAGMENT_GAS_RESERVE_USD','0.10'),Decimal(0),Decimal(10)),premium.markup_percent()),fx)
         availability='Kassa yetarliligi tasdiqlanmadi.'
         try:
             capacity=fragment_api('/wallet/calculate',None,key)
@@ -810,7 +872,7 @@ def fragment_quote_page(product, amount, recipient):
             pass
         return screen(title+f'\nProvayder tannarxi: {total} USD (gazsiz)\n'+availability+'\n'
                       f'Sozlangan ustama: {premium.markup_percent()}%\n'
-                      f'Hisoblangan sotuv narxi: {quote:,} ⭐\n'
+                      f'Hisoblangan sotuv narxi: {uzs} (taxminiy) / {quote:,} ⭐\n'
                       '\nQabul qiluvchi va joriy narx tekshirildi. Kurs va gaz xarajati o‘zgarishi mumkin. '
                       'Haqiqiy to‘lov va avtomatik yetkazish hali faol emas.',[fragment_back()])
     except Exception:
@@ -1146,14 +1208,16 @@ def donat_page(brand_token=None,page=0,sid=None):
             catalog=yupay_catalog(yupay_get('/catalog',key))
             markup=premium.markup_percent()
             if markup is None: raise ValueError('Markup unavailable')
+            fx,fx_date=usd_uzs_rate()
             title.append(f'YuPay jonli katalogi • Ustama: {markup}%')
+            if fx: title.append('So‘m hisob-kitobi: Markaziy bank kursi, '+fx_date+'.')
             if sid:
                 match=next(((label,slug,token,item) for token,(label,slug,items) in catalog.items() for item in items if item[0]==sid),None)
                 if match is None:
                     title.append('Mahsulot endi katalogda tasdiqlanmadi.')
                 else:
                     label,slug,token,(_,name,cost,kind,detail)=match
-                    title.extend([label+' — '+name,f'Ulgurji hisob: {cost} USD',f'Hisoblangan narx: {fragment_price(cost)} ⭐'+(' dan' if kind!='fixed' else '')])
+                    title.extend([label+' — '+name,f'Ulgurji hisob: {cost} USD',f'Hisoblangan narx: {uzs_display(usd_sale_quote(cost,markup),fx)} / {fragment_price(cost)} ⭐'+(' dan' if kind!='fixed' else '')])
                     if detail: title.append(detail)
                     contact=premium.support()
                     if contact:
@@ -1170,7 +1234,8 @@ def donat_page(brand_token=None,page=0,sid=None):
                     title.append(f'{label} • {len(items)} paket')
                     for item_id,name,cost,kind,detail in items[page*8:page*8+8]:
                         quote=fragment_price(cost)
-                        rows.append([{'text':f'{name[:35]} • {quote} ⭐'+(' dan' if kind!='fixed' else ''),'callback_data':'ucsku:'+item_id}])
+                        display=uzs_display(usd_sale_quote(cost,markup),fx) if fx else str(quote)+' ⭐'
+                        rows.append([{'text':f'{name[:30]} • {display}'+(' dan' if kind!='fixed' else ''),'callback_data':'ucsku:'+item_id}])
                     nav=[]
                     if page: nav.append({'text':'◀️','callback_data':f'donatbrand:{brand_token}:{page-1}'})
                     nav.append({'text':f'{page+1}/{pages}','callback_data':'noop'})
@@ -1189,7 +1254,7 @@ def donat_page(brand_token=None,page=0,sid=None):
                 if page+1<pages: nav.append({'text':'▶️','callback_data':f'donat:{page+1}'})
                 rows.append(nav)
                 if not games: title.append('Tasdiqlangan o‘yin paketlari topilmadi.')
-            title.append('Narxlar 60 soniyagacha keshlanadi; Stars narxi kurs va ustama sozlamasidan hisoblanadi.')
+            title.append('Narxlar 60 soniyagacha keshlanadi. So‘m narxi taxminiy; haqiqiy Telegram to‘lovi faqat Stars (XTR) orqali.')
         except Exception:
             title.append('YuPay katalogi tasdiqlanmadi. Soxta paket yoki narx ko‘rsatilmaydi.')
     title.append('Avtomatik donat va to‘lov hali faol emas. Real buyurtma uchun provayder depoziti va yetkazish sinovi kerak.')
@@ -1197,7 +1262,29 @@ def donat_page(brand_token=None,page=0,sid=None):
     return screen('\n\n'.join(title),rows+back)
 
 
+def provider_deposits_page(uid,owner):
+    if role_for(uid,owner)=='user':
+        return screen('🔒 Depozitlar faqat tasdiqlangan admin uchun.')
+    fx,date=usd_uzs_rate()
+    lines=['💰 PROVAYDER DEPOZITLARI','━━━━━━━━━━━━━━━━']
+    try:
+        data=yupay_get('/me',yupay_key())
+        balance=nft_decimal(data.get('balance_usd'),Decimal(0),Decimal('100000000000'))
+        lines.append(f'🎮 YuPay: {balance} USD'+(' ≈ '+uzs_display(balance,fx) if fx else ''))
+    except Exception:
+        lines.append('🎮 YuPay: balans tasdiqlanmadi.')
+    lines.append('⭐ StarsAPI va 💎 Portals balansi alohida tekshiriladi. Depozit rasmiy provayder kabinetida to‘ldiriladi, bot mijozlardan depozit qabul qilmaydi.')
+    if fx: lines.append('USD/UZS: Markaziy bank, '+date+'.')
+    return screen('\n\n'.join(lines),[
+        [{'text':'🎮 YuPay kabineti','url':'https://reseller.yupay.uz/'}],
+        [{'text':'⭐ StarsAPI kassa','callback_data':'fragment_wallet'},{'text':'💎 Portals hamyoni','callback_data':'trader_wallet'}],
+        [{'text':'🌐 StarsAPI','url':'https://starsapi.uz/'},{'text':'🌐 Portals','url':'https://t.me/portals'}],
+        [{'text':'🔄 Yangilash','callback_data':'provider_deposits'}],
+        [{'text':'⬅️ Admin panel','callback_data':'admin'}]])
+
+
 def view(name,chat_id,user_id,owner=None,identity=None):
+    if name=='provider_deposits': return provider_deposits_page(user_id,owner)
     if name=='pubg_uc' or name.startswith('ucpack:'): return donat_page()
     donat_match=re.fullmatch(r'donat:(\d{1,5})',name)
     if donat_match: return donat_page(page=int(donat_match[1]))
