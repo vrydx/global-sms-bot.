@@ -7,6 +7,7 @@ import secrets
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 import bot
+import sms_test
 
 def main():
     token = os.environ.get('TELEGRAM_BOT_TOKEN','').strip()
@@ -25,9 +26,9 @@ def main():
         return bot.request(token,method,payload)
 
     class Handler(BaseHTTPRequestHandler):
-        def reply(self,status,body=b''):
+        def reply(self,status,body=b'',content_type='text/plain; charset=utf-8'):
             self.send_response(status)
-            self.send_header('Content-Type','text/plain; charset=utf-8')
+            self.send_header('Content-Type',content_type)
             self.send_header('Content-Length',str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -37,7 +38,22 @@ def main():
             if self.path in ('/','/healthz'):
                 self.reply(200,b'Country directory service running.\n' if token else b'Service running. Bot token not configured.\n')
             else: self.reply(404)
+        def receive_sms_test(self):
+            if not token or not sms_test.ready(): return self.reply(503)
+            if self.headers.get_content_type() != 'application/x-www-form-urlencoded': return self.reply(415)
+            try:
+                n=int(self.headers.get('Content-Length','0'))
+                if not 0<n<=32768: return self.reply(400)
+                status=sms_test.inbound(self.rfile.read(n), self.headers.get('X-Twilio-Signature',''), base+sms_test.PATH, send)
+            except (ValueError,TypeError):
+                return self.reply(400)
+            except bot.TelegramError:
+                return self.reply(502)
+            if status==200:
+                return self.reply(200,b'<Response></Response>','application/xml; charset=utf-8')
+            return self.reply(status)
         def do_POST(self):
+            if self.path==sms_test.PATH: return self.receive_sms_test()
             if self.path!='/telegram': return self.reply(404)
             if not token: return self.reply(503)
             supplied=self.headers.get('X-Telegram-Bot-Api-Secret-Token','')
@@ -74,6 +90,8 @@ def main():
                     {'command':'new','description':'Open fresh menu'},
                     {'command':'countries','description':'Country directory'},
                     {'command':'testotp','description':'Generate demo code'},
+                    {'command':'number','description':'View your private SMS number'},
+                    {'command':'smstest','description':'Test private SMS transport'},
                     {'command':'help','description':'Account help'},
                 ]
                 send('setMyCommands', {'commands':commands})
