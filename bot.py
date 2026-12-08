@@ -206,7 +206,7 @@ def main_menu(user_id, owner=None):
         [{'text':'🛍 Fragment Market','callback_data':'fragment','style':'primary'}],
         [{'text':'⭐ Premium','callback_data':'premium'},{'text':'🎁 Gift','callback_data':'gift'}],
         [{'text':'💎 NFT Market','callback_data':'nft'},{'text':'🏷 Username Market','callback_data':'fragment_names'}],
-        [{'text':'📱 Collectible +888 raqamlar','callback_data':'fragment_numbers'}],
+        [{'text':'📱 Collectible +888','callback_data':'fragment_numbers'},{'text':'🎮 PUBG UC Donat','callback_data':'pubg_uc'}],
         [{'text':'📈 NFT Trader','callback_data':'trader'},{'text':'💰 Earn GRAM','callback_data':'earn'}],
         [{'text':'👤 Profil','callback_data':'account'},{'text':'📋 Buyurtmalar','callback_data':'orders'}],
         [{'text':'💳 To‘lovlar','callback_data':'fragment_checkout'},{'text':'📣 SMM','callback_data':'smm'}],
@@ -217,7 +217,8 @@ def main_menu(user_id, owner=None):
     return screen('✦ Abdullokh × Davlatbek\n━━━━━━━━━━━━━━━━\n'
                   'Telegram Digital Market\n\n'
                   '⭐ Premium  •  🎁 Gift  •  💎 NFT\n'
-                  '🏷 Username  •  📈 Trader  •  💰 Earn\n\n'
+                  '🏷 Username  •  📈 Trader  •  💰 Earn\n'
+                  '🎮 PUBG UC  •  📱 Collectible +888\n\n'
                   f'🆔 {user_id}\n💳 {status}\n\n'
                   'Kerakli bo‘limni tanlang.',rows)
 
@@ -507,7 +508,7 @@ def fragment_menu():
             [{'text':'💎 NFT market','callback_data':'nft'},{'text':'🧮 NFT narxi','callback_data':'portals_quotes'}],
             [{'text':'🏷 Kolleksion username','callback_data':'fragment_names'},{'text':'📱 +888 raqamlar','callback_data':'fragment_numbers'}],
             [{'text':'💳 Avtomatik Stars to‘lovi','callback_data':'fragment_checkout'}],
-            [{'text':'📣 Reklama / boshqa xizmatlar','callback_data':'fragment_other'}],
+            [{'text':'🎮 PUBG UC Donat','callback_data':'pubg_uc'},{'text':'📣 Boshqa xizmatlar','callback_data':'fragment_other'}],
             [{'text':'📋 Buyurtmalarim','callback_data':'orders'},{'text':'👤 Profil','callback_data':'account'}],
             [{'text':'⬅️ Asosiy menyu','callback_data':'services'}]]
     return screen(title, rows)
@@ -1039,7 +1040,45 @@ def earn_page():
                    [{'text':'⬅️ Asosiy menyu','callback_data':'services'}]])
 
 
+# Midasbuy Uzbekistan public retail reference, not a live reseller quote.
+_UC_ROOT='https://www.midasbuy.com/midasbuy/uz/buy/pubgm'
+_UC_REFERENCE={30:(0,5750),60:(0,11500),300:(25,57500),600:(60,115000),
+               1500:(300,287500),3000:(850,575000),6000:(2100,1150000)}
+def uc_page(amount=0):
+    back=[{'text':'⬅️ Asosiy menyu','callback_data':'services'}]
+    markup=premium.markup_percent()
+    if amount not in _UC_REFERENCE:
+        rows=[]
+        for group in ((30,60),(300,600),(1500,3000),(6000,)):
+            rows.append([{'text':f'🎮 {n:,} UC','callback_data':f'ucpack:{n}'} for n in group])
+        rows.extend([[{'text':'🌐 Midasbuy rasmiy do‘koni','url':_UC_ROOT}],back])
+        return screen('🎮 PUBG MOBILE • UC DONAT\n━━━━━━━━━━━━━━━━\n'
+                      'Paketni tanlang. Hisoblangan narxga serverdagi ustama qo‘shiladi.\n\n'
+                      'Rasmiy Midasbuy’da Player ID va mintaqani tekshirib to‘ldirish mumkin. '
+                      'Bot parol, SMS yoki login kodini so‘ramaydi.\n'
+                      'Narxlar avvalgi ochiq katalogdan olingan namuna; jonli narx va bonuslar o‘zgaradi. '
+                      'UC avtomatik yetkazish va bot ichida to‘lov hali faol emas.',rows)
+    bonus,cost=_UC_REFERENCE[amount]
+    total=premium.sale_price(cost) if markup is not None else None
+    lines=[f'🎮 PUBG MOBILE — {amount:,} UC',f'Namuna bonus: {bonus:,} UC',
+           f'Avvalgi Midasbuy narxi: {cost:,} so‘m']
+    if total is not None:
+        lines.extend([f'Ustama: {markup}%',f'Hisoblangan narx: {total:,} so‘m'])
+    lines.append('Bu joriy narx emas. Midasbuy’da paket, mintaqa va Player ID’ni tekshiring. Rasmiy xarid narxi botning ustamali hisobidan farq qiladi.')
+    rows=[[{'text':'🌐 Midasbuy’da xarid','url':_UC_ROOT}]]
+    support=premium.support()
+    if support and total is not None:
+        draft=f'Assalomu alaykum. PUBG MOBILE {amount} UC paketiga bepul narx so‘rovi. Yakuniy narx va yetkazish imkoniyatini tasdiqlang.'
+        rows.append([{'text':'📋 Bepul buyurtma so‘rovi','url':'https://t.me/'+support[1:]+'?text='+urllib.parse.quote(draft,safe='')}])
+    rows.extend([[{'text':'⬅️ UC paketlari','callback_data':'pubg_uc'}],back])
+    lines.append('Bot hozir UC uchun pul olmaydi. Rasmiy hamkor API ulanmagan.')
+    return screen('\n\n'.join(lines),rows)
+
+
 def view(name,chat_id,user_id,owner=None,identity=None):
+    if name=='pubg_uc': return uc_page()
+    uc_match=re.fullmatch(r'ucpack:(\d{1,5})',name)
+    if uc_match: return uc_page(int(uc_match[1]))
     if name=='trader': return trader_menu(user_id,owner)
     if name=='trader_market': return trader_market()
     if name in ('trader_wallet','trader_inventory'): return trader_private(name,user_id,owner)
@@ -1416,7 +1455,7 @@ def handle(update,send,owner=None):
         else:
             send('sendMessage',{'chat_id':chat['id'],'text':premium.TERMS})
         return
-    screens={'/numbers':'fragment_numbers','/usernames':'fragment_names','/trader':'trader','/earn':'earn','/fragment':'fragment','/admin':'admin','/profile':'account','/orders':'orders','/account':'account','/help':'guide','/support':'support','/premium':'premium','/gift':'gift','/nft':'nft','/smm':'smm','/channel':'channel'}
+    screens={'/uc':'pubg_uc','/numbers':'fragment_numbers','/usernames':'fragment_names','/trader':'trader','/earn':'earn','/fragment':'fragment','/admin':'admin','/profile':'account','/orders':'orders','/account':'account','/help':'guide','/support':'support','/premium':'premium','/gift':'gift','/nft':'nft','/smm':'smm','/channel':'channel'}
     selection='admin' if msg['text'].strip()=='🛡 Admin profil' else ('account' if msg['text'].strip()=='👤 Mening hisobim' else KEY_VIEWS.get(msg['text'].strip(),screens.get(command,'services')))
     if selection=='services':
         send_menu(chat['id'],user_id,send,owner,greet=command=='/start')
