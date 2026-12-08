@@ -10,8 +10,11 @@ import bot
 import sms_test
 import banner
 import premium
+import shop_selftest
 
 def main():
+    # Isolated mocks only: this checks checkout logic without Telegram calls or spending.
+    print(shop_selftest.run(),flush=True)
     token = os.environ.get('TELEGRAM_BOT_TOKEN','').strip()
     if token and not re.fullmatch(r'\d+:[A-Za-z0-9_-]+',token):
         raise SystemExit('Invalid TELEGRAM_BOT_TOKEN.')
@@ -72,6 +75,10 @@ def main():
                 return self.reply(400)
             except bot.TelegramError:
                 return self.reply(502)
+            except Exception as error:
+                # Log only the exception class; no private update payload or credentials.
+                print('Webhook processing failed: '+type(error).__name__,flush=True)
+                return self.reply(503)
             self.reply(200,b'ok')
 
     server=ThreadingHTTPServer(('0.0.0.0',int(os.environ.get('PORT','8000'))),Handler)
@@ -88,8 +95,12 @@ def main():
             except bot.TelegramError:
                 print('Shop funding: could not verify Stars balance',flush=True)
             try:
-                send('setMyName',{'name':'Abdullokh × Davlatbek'})
-                send('setMyShortDescription',{'short_description':'Premium, Stars, sovg‘alar va SMM xizmatlari.'})
+                desired_name='Abdullokh × Davlatbek'
+                desired_description='Premium, Stars, sovg‘alar va SMM xizmatlari.'
+                if send('getMyName',{}).get('name')!=desired_name:
+                    send('setMyName',{'name':desired_name})
+                if send('getMyShortDescription',{}).get('short_description')!=desired_description:
+                    send('setMyShortDescription',{'short_description':desired_description})
             except bot.TelegramError as error:
                 print('Brand update failed: '+str(error),flush=True)
             # Keep chat history intact; disable the private-chat topic interface.
