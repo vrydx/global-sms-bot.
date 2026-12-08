@@ -122,7 +122,21 @@ def run():
         require('pul olinmaydi' in title)
         title,markup=bot.fragment_quote_page('stars',1,'@example_user')
         require('noto‘g‘ri' in title)
-    return 'PASS: simulated pricing, insufficient funds, pilot authorization, XTR checkout, duplicate receipt, failed Gift review and pay-first refund; provider catalog, stock filtering, duplicate SKU, UZS markup and safe Stars quotes'
+    # Game-only menu and wallet lookups, using mock responses only.
+    import ton_market
+    require(bot.game_brand('pubg-mobile') and bot.game_brand('mobile-legends-global') and bot.game_brand('free-fire-id'))
+    require(not bot.game_brand('amazon') and not bot.game_brand('telegram-stars'))
+    require(len(bot.game_catalog(catalog))==1)
+    amazon={'slug':'amazon','name':'Amazon','products':[{'skus':[{'sku_id':missing,'name':'Voucher','kind':'fixed','stock':1,'price_usd':'10'}]}]}
+    require(len(bot.game_catalog({'brands':catalog['brands']+[amazon]}))==1)
+    addr='0:'+'ab'*32
+    require(ton_market.wallet_address(addr)==addr)
+    require(not ton_market.wallet_address('invalid'))
+    with patch.object(ton_market,'request',return_value={'address':addr,'balance':175000}):
+        require(ton_market.wallet_balance(addr)==Decimal('0.000175'))
+    with patch.object(ton_market,'request',return_value={'balances':[{'balance':'1234000','jetton':{'address':addr,'symbol':'USDT','decimals':6,'verification':'whitelist'}}]}):
+        require(ton_market.wallet_tokens(addr)==[('USDT','1.234',addr,True)])
+    return 'PASS: simulated pricing, insufficient funds, pilot authorization, XTR checkout, duplicate receipt, failed Gift review and pay-first refund; provider catalog, stock filtering, duplicate SKU, UZS markup, safe Stars quotes, game-only filter and TON wallet/token parsing'
 
 if __name__=='__main__':
     print(run())
