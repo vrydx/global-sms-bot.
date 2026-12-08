@@ -234,6 +234,24 @@ def handle(update,send,owner=None):
             send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
             return
         if value=='noop': return
+        gm=re.fullmatch(r'ginvoice:([01]):(\d{1,24}):(\d{1,6})',value)
+        if gm:
+            premium.gift_invoice(chat['id'],user_id,gm[2],gm[1]=='1',int(gm[3]),send)
+            return
+        gm=re.fullmatch(r'gplan:([01]):(\d{1,24})',value)
+        gp=re.fullmatch(r'gpage:([01]):(\d{1,4})',value)
+        if gm or gp or value in ('gift','nft'):
+            if gm:
+                text,markup=premium.gift_plan(send,gm[2],gm[1]=='1')
+            elif gp:
+                text,markup=premium.gift_page(send,gp[1]=='1',int(gp[2]))
+            else:
+                text,markup=premium.gift_page(send,value=='nft')
+            try:
+                send('editMessageText',{'chat_id':chat['id'],'message_id':msg['message_id'],'text':text,'reply_markup':markup})
+            except TelegramError:
+                send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
+            return
         match=re.fullmatch(r'premium_invoice:(3|6|12):(\d{1,6})',value)
         if match:
             premium.invoice(chat['id'],user_id,int(match[1]),int(match[2]),send)
@@ -282,5 +300,8 @@ def handle(update,send,owner=None):
         return
     screens={'/private':'private_sms','/number':'servers','/mynumbers':'private_sms','/orders':'orders','/account':'account','/help':'guide','/otp':'guide','/support':'support','/premium':'premium','/stars':'stars','/gift':'gift','/nft':'nft'}
     selection=KEY_VIEWS.get(msg['text'].strip(),screens.get(command,'services'))
-    text,markup=view(selection,chat['id'],user_id)
+    if selection in ('gift','nft'):
+        text,markup=premium.gift_page(send,selection=='nft')
+    else:
+        text,markup=view(selection,chat['id'],user_id)
     send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
