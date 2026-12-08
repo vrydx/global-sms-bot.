@@ -1,3 +1,4 @@
+import time
 """HTTPS webhook entry point for the digital services shop."""
 import hmac
 import json
@@ -84,6 +85,13 @@ def main():
                 try:
                     rate,items=bot._portals_quotes(partner_key)
                     print('Portals API: authenticated; read-only listing sample: '+str(len(items))+' eligible NFTs',flush=True)
+                    try:
+                        time.sleep(1.1)
+                        wallet=bot._portals_private_read('/users/wallets/',partner_key)
+                        deposit=bot.nft_decimal(wallet.get('balance'),bot.Decimal(0),bot.Decimal('100000000000'))
+                        print('Portals readiness: GRAM deposit '+str(deposit),flush=True)
+                    except Exception as error:
+                        print('Portals readiness: unavailable ('+type(error).__name__+')',flush=True)
                 except Exception as error:
                     print('Portals API: verification failed ('+type(error).__name__+'; HTTP '+str(getattr(error,'code','unknown'))+')',flush=True)
             else:
@@ -97,6 +105,24 @@ def main():
                         raise ValueError('Unexpected premium pricing response')
                     cost=bot.nft_decimal(result['total'].get('usd'),bot.Decimal('0.000001'),bot.Decimal(1000000))
                     print('StarsAPI: authenticated; Premium 3-month quote verified; USD '+str(cost),flush=True)
+                    try:
+                        star_quote=bot.fragment_api('/stars/pricing',{'amount':100},fragment_key)
+                        if star_quote.get('amount')!=100 or not isinstance(star_quote.get('total'),dict):
+                            raise ValueError('Unexpected Stars quote')
+                        star_cost=bot.nft_decimal(star_quote['total'].get('usd'),bot.Decimal('0.000001'),bot.Decimal(1000000))
+                        print('StarsAPI: 100 Stars quote verified; USD '+str(star_cost),flush=True)
+                    except Exception as error:
+                        print('StarsAPI Stars quote: verification failed ('+type(error).__name__+')',flush=True)
+                    try:
+                        capacity=bot.fragment_api('/wallet/calculate',None,fragment_key)
+                        maximum=(capacity.get('stars') or {}).get('max_amount')
+                        packages=(capacity.get('premium') or {}).get('packages')
+                        gas=capacity.get('gas_ok')
+                        if type(maximum) is not int or maximum<0 or not isinstance(packages,list) or type(gas) is not bool:
+                            raise ValueError('Capacity schema invalid')
+                        print('StarsAPI readiness: max_stars='+str(maximum)+'; gas_ok='+str(gas)+'; funded_premium_packages='+str(len(packages)),flush=True)
+                    except Exception as error:
+                        print('StarsAPI readiness: unavailable ('+type(error).__name__+')',flush=True)
                 except Exception as error:
                     print('StarsAPI: verification failed ('+type(error).__name__+'; HTTP '+str(getattr(error,'code','unknown'))+')',flush=True)
             else:
@@ -105,10 +131,18 @@ def main():
             yupay_key=bot.yupay_key()
             if yupay_key:
                 try:
-                    bot.yupay_get('/me',yupay_key)
+                    profile=bot.yupay_get('/me',yupay_key)
                     print('YuPay: authenticated',flush=True)
+                    try:
+                        deposit=bot.nft_decimal(profile.get('balance_usd'),bot.Decimal(0),bot.Decimal('100000000000'))
+                        status=profile.get('status')
+                        print('YuPay readiness: USD deposit '+str(deposit)+'; active='+str(status=='active'),flush=True)
+                    except Exception as error:
+                        print('YuPay readiness: unavailable ('+type(error).__name__+')',flush=True)
                     catalog=bot.yupay_catalog(bot.yupay_get('/catalog',yupay_key))
                     print('YuPay: verified '+str(len(catalog))+' brands and '+str(sum(len(entry[2]) for entry in catalog.values()))+' eligible listings',flush=True)
+                    telegram=[entry for entry in catalog.values() if 'telegram' in (entry[0]+' '+entry[1]).casefold()]
+                    print('YuPay: Telegram catalog '+str(len(telegram))+' brands, '+str(sum(len(entry[2]) for entry in telegram))+' eligible listings',flush=True)
                 except Exception as error:
                     reason=str(error) if type(error) is ValueError and str(error) in ('YUPAY_TOO_LARGE','YUPAY_INVALID_JSON','YUPAY_INVALID_OBJECT','YUPAY_BRANDS_MISSING') else type(error).__name__
                     print('YuPay: verification failed ('+reason+'; HTTP '+str(getattr(error,'code','unknown'))+')',flush=True)
