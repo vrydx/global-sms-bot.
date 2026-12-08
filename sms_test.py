@@ -113,3 +113,28 @@ def inbound(raw, signature, url, send):
         _PENDING = None
     send('sendMessage', {'chat_id':owner, 'text':'✅ Shaxsiy SMS sinovi muvaffaqiyatli.\n\nSinov kodi: '+code+'\n\nSMS yetkazilishi tasdiqlandi. Bu sun’iy test kodi, akkaunt OTPsi emas.'})
     return 200
+
+
+# Telnyx diagnostics are read-only. No number ordering, message retrieval,
+# forwarding, account verification, or charges are supported here.
+def telnyx_status():
+    key=os.getenv('TELNYX_API_KEY','').strip()
+    if not key:
+        return 'Telnyx: API sozlanmagan'
+    if not re.fullmatch(r'[A-Za-z0-9_-]{20,200}',key):
+        return 'Telnyx: API kaliti formati noto‘g‘ri'
+    req=urllib.request.Request('https://api.telnyx.com/v2/balance',
+        headers={'Authorization':'Bearer '+key,'Accept':'application/json'},method='GET')
+    try:
+        with urllib.request.build_opener(_NoRedirect()).open(req,timeout=5) as res:
+            raw=res.read(65537)
+        if len(raw)>65536:
+            return 'Telnyx: javob tekshirilmadi'
+        data=json.loads(raw).get('data')
+        if not isinstance(data,dict) or data.get('record_type')!='balance':
+            return 'Telnyx: javob tekshirilmadi'
+        return 'Telnyx: API ulanishi tasdiqlandi (faqat o‘qish)'
+    except urllib.error.HTTPError as error:
+        return 'Telnyx: API ruxsati rad etildi' if error.code in (401,403) else 'Telnyx: API javob bermadi'
+    except (OSError,ValueError,TypeError,AttributeError):
+        return 'Telnyx: ulanish tasdiqlanmadi'
