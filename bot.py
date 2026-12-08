@@ -12,9 +12,11 @@ def screen(text, rows=None):
 MAIN_KEYS = [
     ['📞 Raqam olish', '📋 Buyurtmalar'],
     ['👤 Mening hisobim', '💳 Hisob to‘ldirish'],
+    ['⭐ Premium', '🌟 Stars'],
+    ['🎁 Gift', '💎 NFT'],
     ['📚 Qo‘llanma', '☎️ Murojaat'],
 ]
-KEY_VIEWS = dict(zip(sum(MAIN_KEYS, []), ['servers','orders','account','billing','guide','support']))
+KEY_VIEWS = dict(zip(sum(MAIN_KEYS, []), ['servers','orders','account','billing','premium','stars','gift','nft','guide','support']))
 
 REGIONS = [
     ('uz','🇺🇿 O‘zbekiston'),('kg','🇰🇬 Qirg‘iziston'),('ge','🇬🇪 Gruziya'),
@@ -30,7 +32,7 @@ REGION_MAP=dict(REGIONS)
 
 def main_menu(user_id):
     return (
-        f'🏠 Siz asosiy menyudasiz!\n━━━━━━━━━━━━━━\n📱 Shaxsiy SMS raqamlar\n📋 Hisob va buyurtmalar\n━━━━━━━━━━━━━━\n🆔 ID: {user_id}\n💰 Hisob: to‘lov tizimi ulanmagan\n\n👇 Kerakli bo‘limni tanlang!',
+        f'🏠 Siz asosiy menyudasiz!\n━━━━━━━━━━━━━━\n📱 Shaxsiy SMS raqamlar\n⭐ Premium • 🌟 Stars\n🎁 Gift • 💎 NFT\n📋 Hisob va buyurtmalar\n━━━━━━━━━━━━━━\n🆔 ID: {user_id}\n💰 Hisob: to‘lov tizimi ulanmagan\n\n👇 Kerakli bo‘limni tanlang!',
         {'keyboard': [[{'text':x} for x in row] for row in MAIN_KEYS],
          'resize_keyboard':True,'is_persistent':True}
     )
@@ -77,7 +79,22 @@ def private_number(chat_id,user_id):
 def demo_code():
     return f'🔐 Sinov kodi: {secrets.randbelow(1000000):06d}\n\nBu sun’iy test kodi, haqiqiy SMS yoki akkaunt tasdiqlash kodi emas.'
 
+DIGITAL_SERVICES = {
+    'premium': ('⭐ Telegram Premium', 'Telegram Premium obunasi yoki sovg‘a obunasi uchun rasmiy Telegram xizmatidan foydalaning.', 'Premium haqida', 'https://telegram.org/faq_premium'),
+    'stars': ('🌟 Telegram Stars', 'Stars xarid qilish uchun Telegram sozlamalaridagi My Stars yoki rasmiy PremiumBot xizmatidan foydalaning.', 'Rasmiy PremiumBot', 'https://t.me/PremiumBot'),
+    'gift': ('🎁 Telegram Gift', 'Sovg‘a yuborish uchun qabul qiluvchining Telegram profilini oching va Send a Gift bo‘limini tanlang.', 'Sovg‘alar haqida', 'https://telegram.org/faq#q-what-are-gifts'),
+    'nft': ('💎 NFT / kolleksion sovg‘alar', 'Kolleksion sovg‘alarni Telegram profilidagi Gifts bo‘limida ko‘rish va boshqarish mumkin. Blokcheyn tranzaksiyalarida ehtiyot bo‘ling.', 'Kolleksion sovg‘alar haqida', 'https://telegram.org/faq#q-what-are-collectible-gifts'),
+}
+
+def digital_service(name):
+    title,desc,label,url=DIGITAL_SERVICES[name]
+    return screen(title+'\n\n'+desc+'\n\nBot ichida sotuv va to‘lov faol emas. Faqat rasmiy Telegram yo‘riqnomasi yoki xizmatiga o‘tish mumkin.',
+        [[{'text':label,'url':url}],
+         [{'text':'⬅️ Asosiy menyu','callback_data':'services'}]])
+
 def view(name,chat_id,user_id):
+    if name in DIGITAL_SERVICES:
+        return digital_service(name)
     if name=='servers':
         return servers()
     if name=='backup':
@@ -158,7 +175,7 @@ def handle(update,send,owner=None):
     if command=='/smstest':
         sms_test.start(chat['id'],user_id,send)
         return
-    screens={'/private':'private_sms','/number':'servers','/mynumbers':'private_sms','/orders':'orders','/account':'account','/help':'guide','/otp':'guide','/support':'support'}
+    screens={'/private':'private_sms','/number':'servers','/mynumbers':'private_sms','/orders':'orders','/account':'account','/help':'guide','/otp':'guide','/support':'support','/premium':'premium','/stars':'stars','/gift':'gift','/nft':'nft'}
     selection=KEY_VIEWS.get(msg['text'].strip(),screens.get(command,'services'))
     text,markup=view(selection,chat['id'],user_id)
     send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
