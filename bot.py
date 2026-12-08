@@ -1308,6 +1308,71 @@ def donat_page(brand_token=None,page=0,sid=None):
     return screen('\n\n'.join(title),rows+back)
 
 
+# Asterium official v3 public markets; no credentials or spending.
+_ASTERIUM_ROOT='https://api.pro.asterium.uz/api/3/public'
+_asterium_cache=None
+_asterium_lock=threading.Lock()
+
+
+def asterium_market():
+    global _asterium_cache
+    with _asterium_lock:
+        now=time.monotonic()
+        if _asterium_cache and now-_asterium_cache[0]<120:
+            return _asterium_cache[1]
+        req=urllib.request.Request(_ASTERIUM_ROOT+'/symbol',headers={'Accept':'application/json','User-Agent':'DigitalMarketReadOnly/1.0'})
+        with urllib.request.build_opener(_PortalsNoRedirect()).open(req,timeout=8) as resp:
+            raw=resp.read(2000001)
+        if len(raw)>2000000: raise ValueError('Market response too large')
+        data=json.loads(raw)
+        if not isinstance(data,dict) or not data: raise ValueError('Market response invalid')
+        pairs=[]
+        for symbol,entry in data.items():
+            if not isinstance(entry,dict) or entry.get('status')!='working' or entry.get('type')!='spot': continue
+            base,quote=entry.get('base_currency'),entry.get('quote_currency')
+            if not all(isinstance(x,str) and re.fullmatch(r'[A-Z0-9_-]{1,24}',x) for x in (base,quote)): continue
+            pairs.append((base,quote))
+        if not pairs: raise ValueError('No verified spot pairs')
+        _asterium_cache=(now,pairs)
+        return pairs
+
+
+def asterium_routes(pairs):
+    graph={}
+    for base,quote in pairs:
+        graph.setdefault(base,set()).add(quote)
+        graph.setdefault(quote,set()).add(base)
+    routes={}
+    for asset in ('USDT','GRAM','TON'):
+        if asset in graph.get('UZS',set()):
+            routes[asset]='UZS → '+asset
+        else:
+            middle=next((x for x in sorted(graph.get('UZS',set())) if asset in graph.get(x,set())),None)
+            if middle: routes[asset]='UZS → '+middle+' → '+asset
+    return routes
+
+
+def asterium_page(uid,owner):
+    if role_for(uid,owner)=='user':
+        return screen('🔒 Konvertatsiya bo‘limi faqat tasdiqlangan admin uchun.')
+    lines=['💱 ASTERIUM • KONVERTATSIYA','━━━━━━━━━━━━━━━━']
+    try:
+        pairs=asterium_market()
+        routes=asterium_routes(pairs)
+        lines.append(f'Birja API: {len(pairs)} faol spot juftlik tasdiqlandi.')
+        for asset in ('USDT','GRAM','TON'):
+            lines.append(asset+': '+routes.get(asset,'so‘mdan 2 bosqichgacha savdo yo‘li tasdiqlanmadi'))
+    except Exception as exc:
+        lines.append('Birja API javobi tasdiqlanmadi ('+type(exc).__name__+').')
+    lines.extend(['Faqat bozor ma’lumoti. Savdo, pul yechish yoki hamyonga o‘tkazish yoqilmagan.',
+                  'O‘z nomingizdagi hisobni rasmiy Asterium kabinetida to‘ldiring. Kartadan avtomatik depozit API va real yetkazish tasdiqlanmagan.'])
+    return screen('\n\n'.join(lines),[
+        [{'text':'🌐 Asterium','url':'https://asterium.uz/'}],
+        [{'text':'📚 API hujjatlari','url':'https://api.pro.asterium.uz/'}],
+        [{'text':'🔄 Bozorni tekshirish','callback_data':'asterium_market'}],
+        [{'text':'⬅️ Depozitlar','callback_data':'provider_deposits'}]])
+
+
 def provider_deposits_page(uid,owner):
     if role_for(uid,owner)=='user':
         return screen('🔒 Depozitlar faqat tasdiqlangan admin uchun.')
@@ -1322,6 +1387,7 @@ def provider_deposits_page(uid,owner):
     lines.append('⭐ StarsAPI va 💎 Portals balansi alohida tekshiriladi. Depozit rasmiy provayder kabinetida to‘ldiriladi, bot mijozlardan depozit qabul qilmaydi.')
     if fx: lines.append('USD/UZS: Markaziy bank, '+date+'.')
     return screen('\n\n'.join(lines),[
+        [{'text':'💱 Asterium konvertatsiya','callback_data':'asterium_market'}],
         [{'text':'🎮 YuPay kabineti','url':'https://reseller.yupay.uz/'}],
         [{'text':'⭐ StarsAPI kassa','callback_data':'fragment_wallet'},{'text':'💎 Portals hamyoni','callback_data':'trader_wallet'}],
         [{'text':'🌐 StarsAPI','url':'https://starsapi.uz/'},{'text':'🌐 Portals','url':'https://t.me/portals'}],
@@ -1331,6 +1397,7 @@ def provider_deposits_page(uid,owner):
 
 def view(name,chat_id,user_id,owner=None,identity=None):
     if name=='provider_deposits': return provider_deposits_page(user_id,owner)
+    if name=='asterium_market': return asterium_page(user_id,owner)
     if name=='customer_wallet': return customer_wallet_page(user_id)
     if name=='pubg_uc' or name.startswith('ucpack:'): return donat_page()
     donat_match=re.fullmatch(r'donat:(\d{1,5})',name)
