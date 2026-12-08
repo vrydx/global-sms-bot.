@@ -2,6 +2,8 @@
 import os
 import re
 import sqlite3
+import json
+import urllib.request
 import secrets
 import time
 from contextlib import contextmanager
@@ -46,12 +48,23 @@ def prices():
 def database_url():
     return os.getenv('PREMIUM_DATABASE_URL','').strip()
 
+def bridge_configured():
+    return bool(re.fullmatch(r'[a-f0-9]{64}',os.getenv('SHOP_BRIDGE_KEY','')) and os.getenv('SHOP_BRIDGE_URL','').startswith('https://'))
+
+def bridge(op,**fields):
+    if not bridge_configured(): raise RuntimeError('Shop bridge is not configured')
+    request=urllib.request.Request(os.environ['SHOP_BRIDGE_URL'],data=json.dumps({'op':op,**fields}).encode(),headers={'Content-Type':'application/json','X-Shop-Key':os.environ['SHOP_BRIDGE_KEY']},method='POST')
+    with urllib.request.urlopen(request,timeout=5) as response:
+        result=json.load(response)
+    if not isinstance(result,dict) or 'error' in result: raise RuntimeError('Shop bridge unavailable')
+    return result
+
 def store_configured():
-    return bool(database_url() or db_path())
+    return bool(bridge_configured() or database_url() or db_path())
 
 def enabled():
     # A temporary or unverified database may be used only for connection testing.
-    durable=bool(db_path() or (database_url() and os.getenv('PREMIUM_DB_MODE')=='durable'))
+    durable=bool(db_path() or ((database_url() or bridge_configured()) and os.getenv('PREMIUM_DB_MODE')=='durable'))
     return bool(os.getenv('PREMIUM_SALES_ENABLED')=='1' and durable and support() and prices() and markup_percent() is not None)
 
 class PgLedger:
@@ -76,10 +89,13 @@ def store_health():
     if not store_configured():
         return 'Buyurtmalar bazasi ulanmagan.'
     try:
-        with ledger() as db:
-            db.execute('SELECT id FROM orders LIMIT 1').fetchone()
-            db.execute('SELECT charge FROM receipts LIMIT 1').fetchone()
-        if database_url() and os.getenv('PREMIUM_DB_MODE')!='durable':
+        if bridge_configured():
+            if bridge('probe').get('ok') is not True: raise RuntimeError('Probe failed')
+        else:
+            with ledger() as db:
+                db.execute('SELECT id FROM orders LIMIT 1').fetchone()
+                db.execute('SELECT charge FROM receipts LIMIT 1').fetchone()
+        if (database_url() or bridge_configured()) and os.getenv('PREMIUM_DB_MODE')!='durable':
             return 'Sinov bazasi ulangan. Haqiqiy to‘lovlar o‘chirilgan.'
         return 'Buyurtmalar bazasi ulangan.'
     except Exception:
@@ -150,9 +166,13 @@ def invoice(chat_id,uid,months,price,send):
         send('sendMessage',{'chat_id':chat_id,'text':'Premium savdosi faol emas yoki narx o‘zgargan. Menyudan qayta tanlang.'})
         return
     token='premium:'+secrets.token_urlsafe(24)
-    with ledger() as db:
-        db.execute('INSERT INTO orders (id,uid,months,price,cost,created,state) VALUES (?,?,?,?,?,?,?)',
-                   (token,uid,months,price,COSTS[months],int(time.time()),'new'))
+    if bridge_configured():
+        if bridge('create',id=token,uid=uid,months=months,price=price,cost=COSTS[months],kind='premium',gift_id=None,upgrade=0).get('ok') is not True:
+            raise RuntimeError('Order not recorded')
+    else:
+        with ledger() as db:
+            db.execute('INSERT INTO orders (id,uid,months,price,cost,created,state) VALUES (?,?,?,?,?,?,?)',
+                       (token,uid,months,price,COSTS[months],int(time.time()),'new'))
     send('sendInvoice',{'chat_id':chat_id,'title':f'Telegram Premium — {months} oy',
          'description':'To‘lov tasdiqlangach, Premium shu akkauntga yuboriladi.',
          'payload':token,'provider_token':'','currency':'XTR',
@@ -223,9 +243,13 @@ def gift_invoice(chat_id,uid,gid,upgrade,price,send):
         return send('sendMessage',{'chat_id':chat_id,'text':'Sovg‘a narxi yoki mavjudligi o‘zgargan. Qayta tanlang.'})
     cost,label,_=item
     token='gift:'+secrets.token_urlsafe(24)
-    with ledger() as db:
-        db.execute('INSERT INTO orders (id,uid,months,price,cost,created,state,kind,gift_id,upgrade) VALUES (?,?,?,?,?,?,?,?,?,?)',
-                   (token,uid,0,price,cost,int(time.time()),'new','gift',gid,int(upgrade)))
+    if bridge_configured():
+        if bridge('create',id=token,uid=uid,months=0,price=price,cost=cost,kind='gift',gift_id=gid,upgrade=int(upgrade)).get('ok') is not True:
+            raise RuntimeError('Order not recorded')
+    else:
+        with ledger() as db:
+            db.execute('INSERT INTO orders (id,uid,months,price,cost,created,state,kind,gift_id,upgrade) VALUES (?,?,?,?,?,?,?,?,?,?)',
+                       (token,uid,0,price,cost,int(time.time()),'new','gift',gid,int(upgrade)))
     title='Yangilash huquqli sovg‘a' if upgrade else 'Telegram Gift'
     send('sendInvoice',{'chat_id':chat_id,'title':title,'description':'Sovg‘a to‘lovdan keyin shu akkauntga yuboriladi. Yangilash tanlangan bo‘lsa, uning xarajati oldindan to‘lanadi.',
          'payload':token,'provider_token':'','currency':'XTR','prices':[{'label':label+' '+title,'amount':price}],'start_parameter':secrets.token_hex(12)})
@@ -241,22 +265,40 @@ def gift_available(row,db,send):
     raw=item[2]
     return all(raw.get(key,reserved+1)>reserved for key in ('remaining_count','personal_remaining_count'))
 
+def bridge_precheckout(q,send):
+    uid=q.get('from',{}).get('id')
+    oid=q.get('invoice_payload')
+    row=bridge('lookup',uid=uid,id=oid).get('row')
+    if not row or row['price']!=q.get('total_amount'): return False
+    cost=None
+    limit=0
+    if row['kind']=='gift':
+        item=gift_catalog(send,bool(row['upgrade'])).get(row['gift_id'])
+        if not item: return False
+        cost=item[0]
+        limit=min(item[2].get('remaining_count',10**9),item[2].get('personal_remaining_count',10**9))
+    balance=send('getMyStarBalance',{}).get('amount',0)
+    return bridge('reserve',uid=uid,id=oid,amount=q['total_amount'],currency=q['currency'],query_id=q['id'],balance=balance,gift_cost=cost,gift_limit=limit).get('ok') is True
+
 def precheckout(q,send):
     ok=False
     try:
         if enabled() and q.get('currency')=='XTR':
-            uid=q.get('from',{}).get('id')
-            with ledger() as db:
-                row=db.execute('SELECT * FROM orders WHERE id=?',(q.get('invoice_payload'),)).fetchone()
-                if row and row['uid']==uid and row['price']==q.get('total_amount'):
-                    if row['state']=='approved' and row['query_id']==q['id']:
-                        ok=True
-                    elif row['state']=='new' and int(time.time())-row['created']<=1800:
-                        reserved=db.execute("SELECT COALESCE(SUM(cost),0) AS total FROM orders WHERE state IN ('approved','delivering','review')").fetchone()['total']
-                        balance=send('getMyStarBalance',{}).get('amount',0)
-                        if balance>=reserved+row['cost'] and gift_available(row,db,send):
-                            db.execute("UPDATE orders SET state='approved',query_id=? WHERE id=?",(q['id'],row['id']))
+            if bridge_configured():
+                ok=bridge_precheckout(q,send)
+            else:
+                uid=q.get('from',{}).get('id')
+                with ledger() as db:
+                    row=db.execute('SELECT * FROM orders WHERE id=?',(q.get('invoice_payload'),)).fetchone()
+                    if row and row['uid']==uid and row['price']==q.get('total_amount'):
+                        if row['state']=='approved' and row['query_id']==q['id']:
                             ok=True
+                        elif row['state']=='new' and int(time.time())-row['created']<=1800:
+                            reserved=db.execute("SELECT COALESCE(SUM(cost),0) AS total FROM orders WHERE state IN ('approved','delivering','review')").fetchone()['total']
+                            balance=send('getMyStarBalance',{}).get('amount',0)
+                            if balance>=reserved+row['cost'] and gift_available(row,db,send):
+                                db.execute("UPDATE orders SET state='approved',query_id=? WHERE id=?",(q['id'],row['id']))
+                                ok=True
     except Exception:
         ok=False
     answer={'pre_checkout_query_id':q['id'],'ok':ok}
@@ -277,15 +319,21 @@ def payment(msg,send):
         # Never attempt a gift when the durable receipt store is unavailable.
         # Fail the webhook so Telegram may retry the update.
         raise RuntimeError('Paid update requires persistent order store')
-    with ledger() as db:
-        prior=db.execute('SELECT state FROM receipts WHERE charge=?',(charge,)).fetchone()
-        if prior: return
-        row=db.execute('SELECT * FROM orders WHERE id=?',(payload,)).fetchone()
-        valid=bool(row and row['state']=='approved' and row['uid']==uid and row['price']==amount and data.get('currency')=='XTR')
-        state='delivering' if valid else 'review'
-        db.execute('INSERT INTO receipts VALUES (?,?,?,?,?)',(charge,uid,payload,amount,state))
-        if valid:
-            db.execute("UPDATE orders SET state='delivering',charge=? WHERE id=?",(charge,payload))
+    if bridge_configured():
+        claimed=bridge('claim',uid=uid,id=payload,charge=charge,amount=amount,currency=data.get('currency'))
+        if claimed.get('duplicate'): return
+        valid=claimed.get('valid') is True
+        row=claimed.get('row')
+    else:
+        with ledger() as db:
+            prior=db.execute('SELECT state FROM receipts WHERE charge=?',(charge,)).fetchone()
+            if prior: return
+            row=db.execute('SELECT * FROM orders WHERE id=?',(payload,)).fetchone()
+            valid=bool(row and row['state']=='approved' and row['uid']==uid and row['price']==amount and data.get('currency')=='XTR')
+            state='delivering' if valid else 'review'
+            db.execute('INSERT INTO receipts VALUES (?,?,?,?,?)',(charge,uid,payload,amount,state))
+            if valid:
+                db.execute("UPDATE orders SET state='delivering',charge=? WHERE id=?",(charge,payload))
     if not valid:
         send('sendMessage',{'chat_id':uid,'text':'To‘lov qabul qilingan, buyurtma tekshiruvga yuborildi. /paysupport orqali murojaat qiling.'})
         return
@@ -301,17 +349,24 @@ def payment(msg,send):
         # A timeout may mean the gift was actually delivered. Never retry automatically
         # or refund before the operator reconciles the Telegram transaction.
         state='review'
-    with ledger() as db:
-        db.execute('UPDATE receipts SET state=? WHERE charge=?',(state,charge))
-        db.execute('UPDATE orders SET state=? WHERE id=?',(state,payload))
+    if bridge_configured():
+        if bridge('finish',uid=uid,id=payload,charge=charge,state=state).get('ok') is not True:
+            raise RuntimeError('Delivery state requires reconciliation')
+    else:
+        with ledger() as db:
+            db.execute('UPDATE receipts SET state=? WHERE charge=?',(state,charge))
+            db.execute('UPDATE orders SET state=? WHERE id=?',(state,payload))
     send('sendMessage',{'chat_id':uid,'text':(('✅ Sovg‘a yuborildi!' if row['kind']=='gift' else '✅ Premium yuborildi! Muddat: '+str(row['months'])+' oy.') if state=='fulfilled' else 'To‘lov qayd etildi. Yetkazilish tekshiruvda. /paysupport orqali murojaat qiling.')})
 
 def orders(uid):
     if not store_configured():
         return '📋 Raqamli xizmatlar buyurtmalari\n\nDoimiy buyurtma bazasi hali ulanmagan.'
     try:
-        with ledger() as db:
-            records=db.execute('SELECT months,price,state,kind,upgrade FROM orders WHERE uid=? ORDER BY created DESC LIMIT 10',(uid,)).fetchall()
+        if bridge_configured():
+            records=bridge('orders',uid=uid).get('rows',[])
+        else:
+            with ledger() as db:
+                records=db.execute('SELECT months,price,state,kind,upgrade FROM orders WHERE uid=? ORDER BY created DESC LIMIT 10',(uid,)).fetchall()
     except Exception:
         return '📋 Buyurtmalar bazasi vaqtincha mavjud emas. /paysupport orqali murojaat qiling.'
     labels={'new':'To‘lov kutilmoqda','approved':'To‘lov tasdig‘i kutilmoqda','delivering':'Tekshiruvda','fulfilled':'Bajarildi','review':'Tekshiruvda'}
