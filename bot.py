@@ -93,9 +93,9 @@ DIGITAL_SERVICES = {
 
 def digital_service(name):
     if name=='stars':
-        return screen('🌟 Telegram Stars\n\nKerakli balans miqdorini tanlang. Telegramning o‘z xarid oynasi ochiladi. Narx va to‘lovni Telegram belgilaydi. Bot Starsni qayta sotmaydi va ustama olmaydi.',
-            [[{'text':f'{amount} ⭐','url':f'tg://stars_topup?balance={amount}'} for amount in pair] for pair in [(50,100),(250,500),(1000,2500)]]+
-            [[{'text':'💫 Mening Stars balansim','url':'tg://stars'}],
+        return screen('🌟 Telegram Stars\n\nStars xaridini Telegramning o‘z xarid oynasida amalga oshirish mumkin. Bot orqali Stars qayta sotilmaydi. Bu xaridlardan botga foyda tushmaydi.\n\nPremium va Gift buyurtmalari uchun Stars orqali to‘lov tizimi tayyorlanmoqda.',
+            [[{'text':'💫 Stars balansini ochish','url':'tg://stars'}],
+             [{'text':'⭐ Premium','callback_data':'premium'},{'text':'🎁 Gift','callback_data':'gift'}],
              [{'text':'⬅️ Asosiy menyu','callback_data':'services'}]])
     title,desc,label,url=DIGITAL_SERVICES[name]
     return screen(title+'\n\n'+desc+'\n\nBot ichida sotuv va to‘lov faol emas. Faqat rasmiy Telegram yo‘riqnomasi yoki xizmatiga o‘tish mumkin.',
@@ -122,7 +122,9 @@ def view(name,chat_id,user_id):
     if name=='orders':
         return screen('📋 Buyurtmalarim\n\nBuyurtma tizimi hali ulanmagan. Bot hozircha raqam sotmaydi.')
     if name=='billing':
-        return screen('💳 Hisob to‘ldirish\n\nTo‘lov tizimi hali faol emas. Hozircha bot orqali pul yubormang.')
+        status='faol' if premium.enabled() else 'hozircha faol emas'
+        return screen('💳 To‘lovlar\n\nPremium va Gift buyurtmalari Telegram Stars (XTR) orqali to‘lanadi. Savdo: '+status+'.\nUzum yoki Visa kartasiga to‘g‘ridan-to‘g‘ri pul yubormang. Alohida bot balansi mavjud emas.',
+            [[{'text':'💫 Stars balansini ochish','url':'tg://stars'}],[{'text':'📋 Buyurtmalar','callback_data':'orders'}],[{'text':'⬅️ Asosiy menyu','callback_data':'services'}]])
     if name=='account':
         return screen(f'👤 Mening hisobim\n\n🆔 Telegram ID: {user_id}\nTo‘lov hisobi: ulanmagan.')
     if name=='guide':
