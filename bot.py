@@ -20,7 +20,7 @@ def screen(text, rows=None):
     return text, {'inline_keyboard': rows or [[{'text':'⬅️ Asosiy menyu','callback_data':'services'}]]}
 
 MAIN_KEYS = [
-    ['🛍 Fragment Market'],
+    ['🛍 Fragment Market', '🏷 Username Market'],
     ['📋 Buyurtmalar', '👤 Mening profilim'],
     ['💳 Hisob to‘ldirish'],
     ['⭐ Premium'],
@@ -29,7 +29,7 @@ MAIN_KEYS = [
     ['📣 SMM xizmatlari', '📢 Kanalimiz'],
     ['📚 Qo‘llanma', '☎️ Murojaat'],
 ]
-KEY_VIEWS = dict(zip(sum(MAIN_KEYS, []), ['fragment','orders','account','billing','premium','gift','nft','trader','earn','smm','channel','guide','support']))
+KEY_VIEWS = dict(zip(sum(MAIN_KEYS, []), ['fragment','fragment_names','orders','account','billing','premium','gift','nft','trader','earn','smm','channel','guide','support']))
 
 def role_for(user_id, owner=None):
     """Explicit numeric allowlist; no username-based or self-granted roles."""
@@ -463,11 +463,104 @@ def fragment_stars_page():
     return screen('Stars sotib olish xizmati olib tashlangan. Premium va Gift uchun Stars orqali to‘lov alohida saqlangan.',[fragment_back()])
 
 
-def fragment_names_page():
-    return screen('🏷 Kolleksion username\n\n/fragname @username — Fragmentdagi username sahifasini ochish. '
-                  'Oddiy username sotuvda bo‘lmasligi mumkin. Aniq egalik va narx rasmiy bozor orqali tekshiriladi. '
-                  'Bu mahsulot uchun avtomatik provayder ulanmagan; to‘lov olinmaydi.',
-                  [[{'text':'Fragment username katalogi','url':'https://fragment.com'}],fragment_back()])
+_names_lock = threading.Lock()
+_names_cache = {}
+_names_last_attempt = 0.0
+
+
+def _fragment_names_parse(source, mode):
+    # Fail closed: only explicitly priced rows with official username links.
+    items = []
+    seen = set()
+    for row in re.findall(r'<tr\b[^>]*>.*?</tr\s*>',source,re.I|re.S):
+        link = re.search(r'\bhref\s*=\s*["\x27](?:https://fragment\.com)?/username/([A-Za-z0-9_]{4,32})(?:\?[^"\x27]*)?["\x27]',row,re.I)
+        if not link: continue
+        username = link[1].lower()
+        if username in seen: continue
+        plain = ' '.join(html.unescape(re.sub(r'<[^>]+>',' ',row)).split()).lower()
+        if re.search(r'\b(?:sold|taken|unavailable|auction ended|not for sale)\b',plain): continue
+        if mode=='sale':
+            if not re.search(r'\b(?:for sale|on sale|buy now)\b',plain): continue
+            if 'on auction' in plain or 'minimum bid' in plain: continue
+        else:
+            if not (re.search(r'\b(?:on auction|auction ends|minimum bid)\b',plain) or
+                    re.search(r'\b\d+\s*[dhms](?:\s+\d+\s*[dhms])*\s+left\b',plain)):
+                continue
+        value = re.search(r'<(?:div|span)\b[^>]*\bclass\s*=\s*["\x27][^"\x27]*\btm-value\b[^"\x27]*["\x27][^>]*>(.*?)</(?:div|span)\s*>',row,re.I|re.S)
+        if not value: continue
+        price_text = html.unescape(re.sub(r'<[^>]+>','',value[1])).strip().replace('\u00a0',' ').replace('\u202f',' ')
+        if not re.fullmatch(r'(?:\d{1,10}|\d{1,3}(?:[ ,]\d{3}){1,3})(?:\.\d{1,8})?',price_text): continue
+        try:
+            price=nft_decimal(price_text.replace(',','').replace(' ',''),Decimal('0.000001'),Decimal('1000000000'))
+        except ValueError: continue
+        items.append((username,price))
+        seen.add(username)
+    return sorted(items,key=lambda item:item[1])[:30]
+
+
+def _fragment_names_live(mode='sale',query=''):
+    global _names_last_attempt
+    if mode not in ('sale','auction') or (query and not re.fullmatch(r'[A-Za-z0-9_]{4,32}',query)):
+        raise ValueError('Invalid username catalog filter')
+    cache_key=(mode,query.lower())
+    with _names_lock:
+        now=time.monotonic()
+        cached=_names_cache.get(cache_key)
+        if cached and now-cached[0]<120:
+            return cached[1]
+        if now-_names_last_attempt<2:
+            raise RuntimeError('Username catalog rate limited')
+        _names_last_attempt=now
+        args={'filter':mode,'sort':'price_asc'}
+        if query: args['query']=query
+        req=urllib.request.Request('https://fragment.com/?'+urllib.parse.urlencode(args),headers={
+            'Accept':'text/html','User-Agent':'TelegramUsernameCatalog/1.0'},method='GET')
+        with urllib.request.build_opener(_PortalsNoRedirect()).open(req,timeout=6) as response:
+            raw=response.read(2000001)
+        if len(raw)>2000000: raise ValueError('Username catalog too large')
+        source=raw.decode('utf-8')
+        if not re.search(r'\btm-table\b',source): raise ValueError('Fragment catalog not verified')
+        items=_fragment_names_parse(source,mode)
+        if query: items=[item for item in items if item[0]==query.lower()]
+        if len(_names_cache)>=64: _names_cache.clear()
+        _names_cache[cache_key]=(time.monotonic(),items)
+        return items
+
+
+def _username_quote(price,markup):
+    return (price*(1+Decimal(markup)/100)).quantize(Decimal('0.01'),rounding=ROUND_CEILING)
+
+
+def fragment_names_page(mode='sale',query=''):
+    rows=[]
+    label='Sotuvdagi username’lar' if mode=='sale' else 'Auksiondagi username’lar'
+    try:
+        markup=premium.markup_percent()
+        items=_fragment_names_live(mode,query)
+        lines=['🏷 '+label,'Fragment • Ustama: '+str(markup)+'%']
+        if query: lines.append('Qidiruv: @'+query)
+        for username,price in items[:8]:
+            total=_username_quote(price,markup)
+            lines.append(f'@{username}\n'+('Bozor narxi' if mode=='sale' else 'Auksiondagi ko‘rsatilgan narx')+f': {price} GRAM\nUstama bilan: {total} GRAM')
+            rows.append([{'text':f'@{username} · {total} GRAM','url':'https://fragment.com/username/'+username},
+                         {'text':'Telegram','url':'https://t.me/'+username}])
+        if not items: lines.append('Hozir tasdiqlangan listing topilmadi. Rasmiy sahifadan tekshiring.')
+        lines.append('Bu 120 soniyagacha keshdagi narx hisobi. Tarmoq haqi alohida. Auksion yakuniy narxi o‘zgaradi. Bot to‘lov olmaydi; xarid Fragment’da bajariladi.')
+    except Exception:
+        lines=['🏷 '+label,'Fragment’dan joriy listingni tasdiqlab bo‘lmadi. Soxta nom yoki narx ko‘rsatilmaydi.']
+    if query:
+        rows.append([{'text':'@'+query+' — Fragment','url':'https://fragment.com/username/'+query},
+                     {'text':'Telegram','url':'https://t.me/'+query}])
+    rows.extend([[{'text':'🏷 Sotuvdagilar','callback_data':'fragment_names'},{'text':'🔨 Auksion','callback_data':'fragment_auctions'}],
+                 [{'text':'🌐 Rasmiy Fragment','url':'https://fragment.com/?filter='+mode}],fragment_back()])
+    lines.append('Aniq nomni tekshirish: /fragname @username')
+    return screen('\n\n'.join(lines),rows)
+
+
+# Synthetic fixture checks parser and markup, without a network request.
+assert _fragment_names_parse('<tr><a href="/username/example_name">@example_name</a><div class="tm-value">1,250</div>For sale</tr>','sale') == [('example_name',Decimal('1250'))]
+assert not _fragment_names_parse('<tr><a href="/username/example_name">@example_name</a><div class="tm-value">100</div>Sold</tr>','sale')
+assert _username_quote(Decimal('10'),10)==Decimal('11.00')
 
 
 def fragment_other_page():
@@ -586,8 +679,7 @@ def fragment_command(command,text):
         username=fragment_valid_username(parts[1]) if len(parts)==2 else None
         if not username:
             return fragment_names_page()
-        return screen(f'🏷 @{username}\nFragmentdagi mavjudlik va narx tasdiqlanmagan. To‘lov olinmaydi.',
-                      [[{'text':'Rasmiy username sahifasi','url':'https://fragment.com/username/'+username}],fragment_back()])
+        return fragment_names_page('sale',username)
     if len(parts)!=3 or not re.fullmatch(r'[0-9]{1,6}',parts[1]):
         return screen('Misol: /fragpremium 3 @username\nUsername narx so‘rovi uchun provayderga uzatilishi mumkin. To‘lov olinmaydi.',[fragment_back()])
     return fragment_quote_page('premium' if command=='/fragpremium' else 'stars',int(parts[1]),parts[2])
@@ -774,6 +866,7 @@ def view(name,chat_id,user_id,owner=None,identity=None):
     if name=='fragment': return fragment_menu()
     if name in ('fragment_stars','stars'): return fragment_stars_page()
     if name=='fragment_names': return fragment_names_page()
+    if name=='fragment_auctions': return fragment_names_page('auction')
     if name=='fragment_other': return fragment_other_page()
     if name=='admin': return profile_page(user_id,owner,admin_only=True,identity=identity)
     if name in ('nft','gift'): return nft_page()
@@ -1123,7 +1216,7 @@ def handle(update,send,owner=None):
         else:
             send('sendMessage',{'chat_id':chat['id'],'text':premium.TERMS})
         return
-    screens={'/trader':'trader','/earn':'earn','/fragment':'fragment','/admin':'admin','/profile':'account','/orders':'orders','/account':'account','/help':'guide','/support':'support','/premium':'premium','/gift':'gift','/nft':'nft','/smm':'smm','/channel':'channel'}
+    screens={'/usernames':'fragment_names','/trader':'trader','/earn':'earn','/fragment':'fragment','/admin':'admin','/profile':'account','/orders':'orders','/account':'account','/help':'guide','/support':'support','/premium':'premium','/gift':'gift','/nft':'nft','/smm':'smm','/channel':'channel'}
     selection='admin' if msg['text'].strip()=='🛡 Admin profil' else ('account' if msg['text'].strip()=='👤 Mening hisobim' else KEY_VIEWS.get(msg['text'].strip(),screens.get(command,'services')))
     if selection=='services':
         send_menu(chat['id'],user_id,send,owner)
