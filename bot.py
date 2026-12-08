@@ -206,7 +206,7 @@ def main_menu(user_id, owner=None):
         [{'text':'🛍 Fragment Market','callback_data':'fragment','style':'primary'}],
         [{'text':'⭐ Premium','callback_data':'premium'},{'text':'🎁 Gift','callback_data':'gift'}],
         [{'text':'💎 NFT Market','callback_data':'nft'},{'text':'🏷 Username Market','callback_data':'fragment_names'}],
-        [{'text':'📱 Collectible +888','callback_data':'fragment_numbers'},{'text':'🎮 PUBG UC Donat','callback_data':'pubg_uc'}],
+        [{'text':'📱 Collectible +888','callback_data':'fragment_numbers'},{'text':'🎮 Donat Market','callback_data':'pubg_uc'}],
         [{'text':'📈 NFT Trader','callback_data':'trader'},{'text':'💰 Earn GRAM','callback_data':'earn'}],
         [{'text':'👤 Profil','callback_data':'account'},{'text':'📋 Buyurtmalar','callback_data':'orders'}],
         [{'text':'💳 To‘lovlar','callback_data':'fragment_checkout'},{'text':'📣 SMM','callback_data':'smm'}],
@@ -218,7 +218,7 @@ def main_menu(user_id, owner=None):
                   'Telegram Digital Market\n\n'
                   '⭐ Premium  •  🎁 Gift  •  💎 NFT\n'
                   '🏷 Username  •  📈 Trader  •  💰 Earn\n'
-                  '🎮 PUBG UC  •  📱 Collectible +888\n\n'
+                  '🎮 Donat Market  •  📱 Collectible +888\n\n'
                   f'🆔 {user_id}\n💳 {status}\n\n'
                   'Kerakli bo‘limni tanlang.',rows)
 
@@ -508,7 +508,7 @@ def fragment_menu():
             [{'text':'💎 NFT market','callback_data':'nft'},{'text':'🧮 NFT narxi','callback_data':'portals_quotes'}],
             [{'text':'🏷 Kolleksion username','callback_data':'fragment_names'},{'text':'📱 +888 raqamlar','callback_data':'fragment_numbers'}],
             [{'text':'💳 Avtomatik Stars to‘lovi','callback_data':'fragment_checkout'}],
-            [{'text':'🎮 PUBG UC Donat','callback_data':'pubg_uc'},{'text':'📣 Boshqa xizmatlar','callback_data':'fragment_other'}],
+            [{'text':'🎮 Donat Market','callback_data':'pubg_uc'},{'text':'📣 Boshqa xizmatlar','callback_data':'fragment_other'}],
             [{'text':'📋 Buyurtmalarim','callback_data':'orders'},{'text':'👤 Profil','callback_data':'account'}],
             [{'text':'⬅️ Asosiy menyu','callback_data':'services'}]]
     return screen(title, rows)
@@ -1072,71 +1072,139 @@ def yupay_get(path,key):
         return data
 
 
-def yupay_pubg_items(data):
-    items=[]
-    seen=set()
+def yupay_catalog(data):
+    import hashlib
     brands=data.get('brands')
-    if not isinstance(brands,list): raise ValueError('Invalid catalog')
+    # Some API gateways wrap their response; accept only a recognizable catalog.
+    if not isinstance(brands,list):
+        for wrapper in ('data','result'):
+            nested=data.get(wrapper)
+            if isinstance(nested,dict) and isinstance(nested.get('brands'),list):
+                brands=nested['brands']
+                break
+    if not isinstance(brands,list):
+        raise ValueError('Catalog brands missing')
+    catalog={}
+    seen=set()
     for brand in brands:
-        if not isinstance(brand,dict) or brand.get('slug')!='pubg-mobile': continue
+        if not isinstance(brand,dict): continue
+        slug=brand.get('slug')
+        label=brand.get('name')
+        if not isinstance(slug,str) or not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,63}',slug): continue
+        if not isinstance(label,str) or not label.strip(): label=slug
+        # Telegram Stars retail service was explicitly removed from this bot.
+        if slug.startswith('telegram'): continue
         products=brand.get('products')
         if not isinstance(products,list): continue
+        items=[]
         for product in products:
             if not isinstance(product,dict) or not isinstance(product.get('skus'),list): continue
             for sku in product['skus']:
-                if not isinstance(sku,dict) or sku.get('kind')!='fixed': continue
-                if sku.get('stock')==0: continue
+                if not isinstance(sku,dict) or sku.get('stock')==0: continue
                 sid=sku.get('sku_id')
-                name=sku.get('name')
                 if not isinstance(sid,str) or not re.fullmatch(r'[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}',sid) or sid in seen: continue
-                if not isinstance(name,str) or not name.strip() or len(name)>100: continue
-                try: price=nft_decimal(sku.get('price_usd'),Decimal('0.000001'),Decimal(1000000))
+                kind=sku.get('kind')
+                name=sku.get('name') or product.get('name')
+                if not isinstance(name,str) or not name.strip(): continue
+                try:
+                    if kind=='fixed':
+                        cost=nft_decimal(sku.get('price_usd'),Decimal('0.000001'),Decimal(1000000))
+                        detail=''
+                    elif kind=='unit':
+                        cost=nft_decimal(sku.get('unit_price_usd'),Decimal('0.000001'),Decimal(1000000))
+                        qty=sku.get('min_qty')
+                        if type(qty) is not int or not 1<=qty<=1000000: continue
+                        cost*=qty
+                        detail=f'Minimal miqdor: {qty}; yakuniy narx miqdorga bog‘liq.'
+                    elif kind=='amount':
+                        cost=nft_decimal(sku.get('min_amount_usd'),Decimal('0.000001'),Decimal(1000000))
+                        detail='Minimal summa; yakuniy narx tanlangan summaga bog‘liq.'
+                    else: continue
                 except ValueError: continue
+                if cost>1000000: continue
                 seen.add(sid)
-                items.append((sid,name,price))
-    return sorted(items,key=lambda item:item[2])[:40]
+                items.append((sid,' '.join(name.split())[:100],cost,kind,detail))
+        if items:
+            token=hashlib.sha256(slug.encode()).hexdigest()[:16]
+            catalog[token]=(' '.join(label.split())[:80],slug,sorted(items,key=lambda item:item[2]))
+    return catalog
 
 
-def uc_page(sid=None):
+def yupay_pubg_items(data):
+    return [(sid,name,cost) for _,slug,items in yupay_catalog(data).values() if slug=='pubg-mobile' for sid,name,cost,kind,_ in items if kind=='fixed']
+
+
+def donat_page(brand_token=None,page=0,sid=None):
     back=[[{'text':'⬅️ Asosiy menyu','callback_data':'services'}]]
+    title=['🎮 DONAT MARKET','━━━━━━━━━━━━━━━━']
     rows=[]
-    title=['🎮 PUBG MOBILE • UC DONAT','━━━━━━━━━━━━━━━━']
     key=yupay_key()
     if not key:
-        title.append('Ulgurji YuPay API kaliti hali saqlanmagan. Jonli paket narxi noma’lum.')
+        title.append('YuPay API kaliti ulanmagan.')
     else:
         try:
+            catalog=yupay_catalog(yupay_get('/catalog',key))
             markup=premium.markup_percent()
-            if markup is None: raise ValueError('Invalid markup')
-            items=yupay_pubg_items(yupay_get('/catalog',key))
+            if markup is None: raise ValueError('Markup unavailable')
+            title.append(f'YuPay jonli katalogi • Ustama: {markup}%')
             if sid:
-                items=[item for item in items if item[0]==sid]
-            title.append(f'YuPay katalogi • Ustama {markup}%')
-            for item_id,name,cost in items[:10]:
-                quote=fragment_price(cost)
-                title.append(f'{name}\nUlgurji: {cost} USD\nHisoblangan: {quote} ⭐')
-                if not sid:
-                    rows.append([{'text':f'{name[:38]} • {quote} ⭐','callback_data':'ucsku:'+item_id}])
+                match=next(((label,slug,token,item) for token,(label,slug,items) in catalog.items() for item in items if item[0]==sid),None)
+                if match is None:
+                    title.append('Mahsulot endi katalogda tasdiqlanmadi.')
                 else:
+                    label,slug,token,(_,name,cost,kind,detail)=match
+                    title.extend([label+' — '+name,f'Ulgurji hisob: {cost} USD',f'Hisoblangan narx: {fragment_price(cost)} ⭐'+(' dan' if kind!='fixed' else '')])
+                    if detail: title.append(detail)
                     contact=premium.support()
                     if contact:
-                        draft=f'Assalomu alaykum. {name} PUBG UC uchun bepul buyurtma so‘rovi. Yakuniy narxni tasdiqlang.'
-                        rows.append([{'text':'📋 Bepul so‘rov','url':'https://t.me/'+contact[1:]+'?text='+urllib.parse.quote(draft,safe='')}])
-            if not items: title.append('Mos mavjud UC paketi tasdiqlanmadi.')
-            title.append('Hisoblangan Stars narxi kurs sozlamasi asosida; haqiqiy to‘lov emas. Katalog 60 soniyagacha keshlanadi.')
+                        draft=f'Assalomu alaykum. {label} — {name} uchun bepul donat so‘rovi. Yakuniy narx va yetkazish imkoniyatini tasdiqlang.'
+                        rows.append([{'text':'📋 Bepul xarid so‘rovi','url':'https://t.me/'+contact[1:]+'?text='+urllib.parse.quote(draft,safe='')}])
+                    rows.append([{'text':'⬅️ Paketlar','callback_data':'donatbrand:'+token+':0'}])
+            elif brand_token:
+                brand=catalog.get(brand_token)
+                if brand is None: title.append('O‘yin endi katalogda tasdiqlanmadi.')
+                else:
+                    label,slug,items=brand
+                    pages=max(1,(len(items)+7)//8)
+                    page=max(0,min(page,pages-1))
+                    title.append(f'{label} • {len(items)} paket')
+                    for item_id,name,cost,kind,detail in items[page*8:page*8+8]:
+                        quote=fragment_price(cost)
+                        rows.append([{'text':f'{name[:35]} • {quote} ⭐'+(' dan' if kind!='fixed' else ''),'callback_data':'ucsku:'+item_id}])
+                    nav=[]
+                    if page: nav.append({'text':'◀️','callback_data':f'donatbrand:{brand_token}:{page-1}'})
+                    nav.append({'text':f'{page+1}/{pages}','callback_data':'noop'})
+                    if page+1<pages: nav.append({'text':'▶️','callback_data':f'donatbrand:{brand_token}:{page+1}'})
+                    rows.append(nav)
+            else:
+                games=sorted(catalog.items(),key=lambda entry:entry[1][0].casefold())
+                pages=max(1,(len(games)+7)//8)
+                page=max(0,min(page,pages-1))
+                title.append(f'Mavjud o‘yin va xizmatlar: {len(games)}. O‘yinni tanlang.')
+                for token,(label,slug,items) in games[page*8:page*8+8]:
+                    rows.append([{'text':f'🎮 {label[:45]} • {len(items)} paket','callback_data':f'donatbrand:{token}:0'}])
+                nav=[]
+                if page: nav.append({'text':'◀️','callback_data':f'donat:{page-1}'})
+                nav.append({'text':f'{page+1}/{pages}','callback_data':'noop'})
+                if page+1<pages: nav.append({'text':'▶️','callback_data':f'donat:{page+1}'})
+                rows.append(nav)
+                if not games: title.append('Tasdiqlangan o‘yin paketlari topilmadi.')
+            title.append('Narxlar 60 soniyagacha keshlanadi; Stars narxi kurs va ustama sozlamasidan hisoblanadi.')
         except Exception:
-            title.append('YuPay narxlari tasdiqlanmadi. Soxta narx ko‘rsatilmaydi.')
-    title.append('Bot orqali UC uchun pul olinmaydi. Avtomatik buyurtma faol emas. Midasbuy rasmiy sahifasida mustaqil xarid qilish mumkin.')
-    if sid: rows.append([{'text':'⬅️ UC katalogi','callback_data':'pubg_uc'}])
-    rows.append([{'text':'🌐 Midasbuy rasmiy do‘koni','url':_UC_ROOT}])
+            title.append('YuPay katalogi tasdiqlanmadi. Soxta paket yoki narx ko‘rsatilmaydi.')
+    title.append('Avtomatik donat va to‘lov hali faol emas. Real buyurtma uchun provayder depoziti va yetkazish sinovi kerak.')
+    rows.append([{'text':'🎮 Barcha o‘yinlar / yangilash','callback_data':'pubg_uc'}])
     return screen('\n\n'.join(title),rows+back)
 
 
 def view(name,chat_id,user_id,owner=None,identity=None):
-    if name=='pubg_uc': return uc_page()
-    if name.startswith('ucpack:'): return uc_page()
+    if name=='pubg_uc' or name.startswith('ucpack:'): return donat_page()
+    donat_match=re.fullmatch(r'donat:(\d{1,5})',name)
+    if donat_match: return donat_page(page=int(donat_match[1]))
+    brand_match=re.fullmatch(r'donatbrand:([a-f0-9]{16}):(\d{1,5})',name)
+    if brand_match: return donat_page(brand_token=brand_match[1],page=int(brand_match[2]))
     uc_match=re.fullmatch(r'ucsku:([A-Fa-f0-9-]{36})',name)
-    if uc_match: return uc_page(uc_match[1])
+    if uc_match: return donat_page(sid=uc_match[1])
     if name=='trader': return trader_menu(user_id,owner)
     if name=='trader_market': return trader_market()
     if name in ('trader_wallet','trader_inventory'): return trader_private(name,user_id,owner)
@@ -1513,7 +1581,7 @@ def handle(update,send,owner=None):
         else:
             send('sendMessage',{'chat_id':chat['id'],'text':premium.TERMS})
         return
-    screens={'/uc':'pubg_uc','/numbers':'fragment_numbers','/usernames':'fragment_names','/trader':'trader','/earn':'earn','/fragment':'fragment','/admin':'admin','/profile':'account','/orders':'orders','/account':'account','/help':'guide','/support':'support','/premium':'premium','/gift':'gift','/nft':'nft','/smm':'smm','/channel':'channel'}
+    screens={'/donat':'pubg_uc','/uc':'pubg_uc','/numbers':'fragment_numbers','/usernames':'fragment_names','/trader':'trader','/earn':'earn','/fragment':'fragment','/admin':'admin','/profile':'account','/orders':'orders','/account':'account','/help':'guide','/support':'support','/premium':'premium','/gift':'gift','/nft':'nft','/smm':'smm','/channel':'channel'}
     selection='admin' if msg['text'].strip()=='🛡 Admin profil' else ('account' if msg['text'].strip()=='👤 Mening hisobim' else KEY_VIEWS.get(msg['text'].strip(),screens.get(command,'services')))
     if selection=='services':
         send_menu(chat['id'],user_id,send,owner,greet=command=='/start')
