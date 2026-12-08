@@ -9,6 +9,7 @@ from urllib.parse import urlparse
 import bot
 import sms_test
 import banner
+import premium
 
 def main():
     token = os.environ.get('TELEGRAM_BOT_TOKEN','').strip()
@@ -79,6 +80,13 @@ def main():
             if urlparse(base).scheme!='https' or not urlparse(base).netloc:
                 raise SystemExit('Set PUBLIC_BASE_URL to your HTTPS service URL.')
             identity=send('getMe')
+            # Read-only diagnostics; do not create invoices or spend Stars at startup.
+            print('Shop ledger: '+premium.store_health(),flush=True)
+            try:
+                balance=send('getMyStarBalance',{}).get('amount')
+                print('Shop funding: '+str(balance if isinstance(balance,int) else 'unverified')+' Stars',flush=True)
+            except bot.TelegramError:
+                print('Shop funding: could not verify Stars balance',flush=True)
             try:
                 send('setMyName',{'name':'Abdullokh × Davlatbek'})
                 send('setMyShortDescription',{'short_description':'Premium, Stars, sovg‘alar va SMM xizmatlari.'})
