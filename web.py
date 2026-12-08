@@ -101,6 +101,18 @@ def main():
                     print('StarsAPI: verification failed ('+type(error).__name__+'; HTTP '+str(getattr(error,'code','unknown'))+')',flush=True)
             else:
                 print('StarsAPI: not configured',flush=True)
+            # YuPay: read-only authentication and UC catalog check.
+            yupay_key=bot.yupay_key()
+            if yupay_key:
+                try:
+                    bot.yupay_get('/me',yupay_key)
+                    print('YuPay: authenticated',flush=True)
+                    items=bot.yupay_pubg_items(bot.yupay_get('/catalog',yupay_key))
+                    print('YuPay: verified '+str(len(items))+' eligible PUBG UC listings',flush=True)
+                except Exception as error:
+                    print('YuPay: verification failed ('+type(error).__name__+'; HTTP '+str(getattr(error,'code','unknown'))+')',flush=True)
+            else:
+                print('YuPay: not configured',flush=True)
             # Confirm official collectible preview metadata without sending a message
             # or using a personal account, payment, or application API credentials.
             try:
