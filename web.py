@@ -80,7 +80,7 @@ def main():
                 raise SystemExit('Set PUBLIC_BASE_URL to your HTTPS service URL.')
             identity=send('getMe')
             try:
-                send('setMyName',{'name':'DAVLATBEI | Digital Shop'})
+                send('setMyName',{'name':'Abdullokh × Davlatbek'})
                 send('setMyShortDescription',{'short_description':'Premium, Stars, sovg‘alar va SMM xizmatlari.'})
             except bot.TelegramError as error:
                 print('Brand update failed: '+str(error),flush=True)
