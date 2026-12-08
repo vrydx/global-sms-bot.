@@ -188,7 +188,7 @@ def payment_status(uid,send):
         balance_text='tekshirilmadi'
     active=enabled() and pilot_allowed(uid)
     if active:
-        status=('Sinov savdosi' if os.getenv('SHOP_PILOT_ONLY','1')=='1' else 'Stars to‘lovi yoqilgan')+'; faqat yetarli haqiqiy zaxira bilan to‘lov mumkin.'
+        status=('Sinov savdosi' if os.getenv('SHOP_PILOT_ONLY','1')=='1' else 'Stars to‘lovi yoqilgan')+('; mijoz to‘lovi bilan moliyalash sinovi faol.' if pay_first_allowed() else '; faqat yetarli haqiqiy zaxira bilan to‘lov mumkin.')
     elif enabled():
         status='Sinov savdosi faqat tasdiqlangan sinovchi uchun.'
     else:
@@ -298,6 +298,7 @@ def gift_plan(send,gid,upgrade):
         return (f'{label} {title}\nTaxminiy narx: {price} ⭐\n\nTo‘lov faol emas. Bepul so‘rov qoldirishingiz mumkin. Aniq NFT yoki yetkazish kafolatlanmaydi.',{'inline_keyboard':[[{'text':'📋 Bepul buyurtma so‘rovi','callback_data':f'grequest:{int(upgrade)}:{gid}'}],[{'text':'⬅️ Sovg‘alar','callback_data':'nft' if upgrade else 'gift'}]]})
     return (f'{label} {title}\nNarx: {price} ⭐\n\n'+TERMS+
         ('\nKolleksion yangilashni oluvchi bajaradi; aniq NFT kafolatlanmaydi.' if upgrade else '')+
+        ('\n\nBot zaxirasi yetarli bo‘lmasa, bu mijoz to‘lovi bilan moliyalash sinovi. Avval kichik Gift amalda tekshiriladi. Xizmat yuborilmasa Stars qaytarilishi yoki tekshiruv talab qilinishi mumkin.' if pay_first_allowed() else '')+
         '\n\nDavom etish orqali shartlarga rozilik bildirasiz.',
         {'inline_keyboard':[[{'text':'✅ Roziman, to‘lovga o‘tish','callback_data':f'ginvoice:{int(upgrade)}:{gid}:{price}'}],
         [{'text':'⬅️ Sovg‘alar','callback_data':'nft' if upgrade else 'gift'}]]})
@@ -436,10 +437,17 @@ def payment(msg,send):
         if delivered is False and row.get('pay_first'):
             if send('refundStarPayment',{'user_id':uid,'telegram_payment_charge_id':charge}) is True:
                 state='refunded'
-    except Exception:
-        # Only explicit HTTP 400 rejection of the delivery itself is definitive.
-        # Ambiguous network outcomes must be reconciled, never blindly retried.
+    except Exception as error:
+        # Explicit Bot API bad-request rejection of the delivery is definitive.
+        # Network failures and ambiguous outcomes require manual reconciliation.
         state='review'
+        method='sendGift' if row['kind']=='gift' else 'giftPremiumSubscription'
+        if row.get('pay_first') and str(error)==f'Telegram returned HTTP 400 for {method}':
+            try:
+                if send('refundStarPayment',{'user_id':uid,'telegram_payment_charge_id':charge}) is True:
+                    state='refunded'
+            except Exception:
+                pass
     if bridge_configured():
         if bridge('finish',uid=uid,id=payload,charge=charge,state=state).get('ok') is not True:
             raise RuntimeError('Delivery state requires reconciliation')
