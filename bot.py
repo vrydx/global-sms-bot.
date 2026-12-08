@@ -25,10 +25,11 @@ MAIN_KEYS = [
     ['💳 Hisob to‘ldirish'],
     ['⭐ Premium', '🌟 Stars'],
     ['🎁 Gift', '💎 NFT'],
+    ['📈 NFT Trader', '💰 Earn GRAM'],
     ['📣 SMM xizmatlari', '📢 Kanalimiz'],
     ['📚 Qo‘llanma', '☎️ Murojaat'],
 ]
-KEY_VIEWS = dict(zip(sum(MAIN_KEYS, []), ['fragment','orders','account','billing','premium','stars','gift','nft','smm','channel','guide','support']))
+KEY_VIEWS = dict(zip(sum(MAIN_KEYS, []), ['fragment','orders','account','billing','premium','stars','gift','nft','trader','earn','smm','channel','guide','support']))
 
 def role_for(user_id, owner=None):
     """Explicit numeric allowlist; no username-based or self-granted roles."""
@@ -62,6 +63,7 @@ def profile_page(user_id, owner=None, admin_only=False, identity=None):
         text += '\n\nBusiness ulanishi shart emas. Hozirgi vakolat: holatni ko‘rish; pul yoki NFT o‘tkazilmaydi.'
         rows.insert(0,[{'text':'💰 Bot balansi va foyda','callback_data':'admin_finance'}])
         rows.insert(1,[{'text':'💳 Savdo holati','callback_data':'admin_health'}])
+        rows.insert(2,[{'text':'💰 Portals balans','callback_data':'trader_wallet'},{'text':'💎 Portals NFTlar','callback_data':'trader_inventory'}])
         rows.append([{'text':'🔗 Business (ixtiyoriy)','callback_data':'business_status'}])
         rows.append([{'text':'💎 Business NFTlarim','callback_data':'admin_collectibles'}])
         rows.append([{'text':'👤 Shaxsiy profil','callback_data':'account'}])
@@ -604,6 +606,7 @@ def nft_page():
          [{'text':'💎 NFTga yangilanadigan Giftlar','callback_data':'gpage:1:0'}],
          [{'text':'💎 Sotuvdagi TON NFTlar','callback_data':'tonmarket'}],
          [{'text':'🧮 NFT narxi va ustama','callback_data':'portals_quotes'}],
+         [{'text':'📈 NFT Trader','callback_data':'trader'},{'text':'💰 Earn GRAM','callback_data':'earn'}],
          [{'text':'💳 To‘lov holati','callback_data':'payment_status'}],
          [{'text':'⬅️ Asosiy menyu','callback_data':'services'}]])
 
@@ -672,7 +675,104 @@ def public_collectibles(user_id,send):
     rows.append([{'text':'⬅️ NFT','callback_data':'nft'}])
     return screen('\n\n'.join(text),rows)
 
+_portals_private_cache = {}
+
+def _portals_private_read(path, key):
+    if path not in ('/users/wallets/', '/nfts/search?is_owned=true&limit=20'):
+        raise ValueError('Read-only route not allowed')
+    with _portals_lock:
+        now = time.monotonic()
+        cached = _portals_private_cache.get(path)
+        if cached and now - cached[0] < 30:
+            return cached[1]
+        data = _portals_get(path,key)
+        _portals_private_cache[path] = (time.monotonic(),data)
+        return data
+
+
+def trader_menu(uid,owner):
+    rows = [[{'text':'📊 Jonli NFT narxlari','callback_data':'trader_market'}],
+            [{'text':'🧮 Stars sotuv narxi','callback_data':'portals_quotes'}],
+            [{'text':'💰 Earn / Staking','callback_data':'earn'}],
+            [{'text':'🛍 Portals rasmiy bozori','url':'https://t.me/portals'}]]
+    if role_for(uid,owner) != 'user':
+        rows.insert(0,[{'text':'💳 Portals balans','callback_data':'trader_wallet'},
+                       {'text':'💎 Mening Portals NFTlarim','callback_data':'trader_inventory'}])
+    rows.append([{'text':'⬅️ Asosiy menyu','callback_data':'services'}])
+    return screen('📈 NFT Trader\n━━━━━━━━━━━━━━\nJonli bozor va hisoblangan sotuv narxlari. Savdo valyutasi: GRAM.\n\n'
+                  'Avtomatik xarid, sotuv, pul yechish va NFT o‘tkazish faol emas. Foyda kafolatlanmaydi. '
+                  'Portals shaxsiy balansi va inventari faqat tasdiqlangan adminlarga ko‘rinadi.',rows)
+
+
+def trader_market():
+    rows = [[{'text':'🔄 Yangilash','callback_data':'trader_market'}],
+            [{'text':'⬅️ NFT Trader','callback_data':'trader'}]]
+    key = os.getenv('NFT_PROVIDER_API_KEY','').strip()
+    if not key:
+        return screen('Portals API ulanmagan.',rows)
+    try:
+        rate,items = _portals_quotes(key)
+        lines = ['📊 Portals — jonli NFT bozori',f'1 GRAM = {rate} USD']
+        for name,number,slug,price in items:
+            lines.append(f'{name} #{number}: {price} GRAM')
+        if not items: lines.append('Mos listing topilmadi.')
+        lines.append('Birinchi 8 ta mos listing, 60 soniyagacha kesh. Narx o‘zgarishi mumkin. Xarid qilinmaydi.')
+        return screen('\n\n'.join(lines),rows)
+    except Exception:
+        return screen('Portals bozorini o‘qib bo‘lmadi. Keyinroq qayta urinib ko‘ring.',rows)
+
+
+def trader_private(name,uid,owner):
+    back = [[{'text':'⬅️ NFT Trader','callback_data':'trader'}]]
+    if role_for(uid,owner)=='user':
+        return screen('🔒 Portals shaxsiy hisobi faqat tasdiqlangan adminlar uchun.',back)
+    key = os.getenv('NFT_PROVIDER_API_KEY','').strip()
+    if not key: return screen('Portals API ulanmagan.',back)
+    try:
+        if name=='trader_wallet':
+            data = _portals_private_read('/users/wallets/',key)
+            balance = nft_decimal(data.get('balance'),Decimal(0),Decimal('100000000000'))
+            frozen = nft_decimal(data.get('frozen_funds'),Decimal(0),Decimal('100000000000'))
+            return screen(f'💰 Portals hamyoni\n\nMavjud: {balance} GRAM\nBand qilingan: {frozen} GRAM\n\n'
+                          'Bu API kaliti egasining Portals balansi; bot Stars balansidan alohida. Faqat ko‘rish.',
+                          [[{'text':'🔄 Yangilash','callback_data':'trader_wallet'}]]+back)
+        data = _portals_private_read('/nfts/search?is_owned=true&limit=20',key)
+        items = data.get('results')
+        if not isinstance(items,list): raise ValueError('Inventory invalid')
+        lines = ['💎 Portals shaxsiy inventari']
+        for item in items[:20]:
+            if not isinstance(item,dict) or item.get('is_owned') is not True: continue
+            label = str(item.get('name') or 'NFT')[:80]
+            number = item.get('external_collection_number')
+            if type(number) is not int or number<=0: continue
+            status = {'listed':'sotuvda','unlisted':'sotuvda emas'}.get(item.get('status'),'boshqa holat')
+            lines.append(f'{label} #{number} — {status}')
+        if len(lines)==1: lines.append('Birinchi sahifada NFT topilmadi.')
+        lines.append('Birinchi 20 ta NFT. Bu faqat ko‘rish rejimi.')
+        return screen('\n\n'.join(lines),[[{'text':'🔄 Yangilash','callback_data':'trader_inventory'}]]+back)
+    except Exception:
+        return screen('Portals hisobi ma’lumotlarini tekshirib bo‘lmadi. Balans yoki inventar noma’lum.',back)
+
+
+def earn_page():
+    return screen('💰 Earn GRAM / Staking\n━━━━━━━━━━━━━━\n'
+                  'GRAM Staking — Portals balansidagi GRAM uchun mukofot.\n'
+                  'Gift Staking — mos NFTlar uchun GRAM mukofoti.\n\n'
+                  'Minimal balans yoki NFT qiymati va faol staking talab qilinadi. Stavka o‘zgaradi; daromad kafolatlanmaydi.\n'
+                  'Ochiq Partners API hujjatlarida stakingni faollashtirish yoki mukofotni olish metodi ko‘rsatilmagan. '
+                  'Shu sababli staking holati, faollashtirish va claim rasmiy ilovada bajariladi.',
+                  [[{'text':'💰 Portals Earn / Staking','url':'https://t.me/portals'}],
+                   [{'text':'📘 GRAM Staking','url':'https://docs.portals.tg/staking/gram-staking'},
+                    {'text':'📘 Gift Staking','url':'https://docs.portals.tg/staking/gifts-staking'}],
+                   [{'text':'📈 NFT Trader','callback_data':'trader'}],
+                   [{'text':'⬅️ Asosiy menyu','callback_data':'services'}]])
+
+
 def view(name,chat_id,user_id,owner=None,identity=None):
+    if name=='trader': return trader_menu(user_id,owner)
+    if name=='trader_market': return trader_market()
+    if name in ('trader_wallet','trader_inventory'): return trader_private(name,user_id,owner)
+    if name=='earn': return earn_page()
     if name=='fragment': return fragment_menu()
     if name in ('fragment_stars','stars'): return fragment_stars_page()
     if name=='fragment_names': return fragment_names_page()
@@ -1018,7 +1118,7 @@ def handle(update,send,owner=None):
         else:
             send('sendMessage',{'chat_id':chat['id'],'text':premium.TERMS})
         return
-    screens={'/fragment':'fragment','/admin':'admin','/profile':'account','/orders':'orders','/account':'account','/help':'guide','/support':'support','/premium':'premium','/stars':'stars','/gift':'gift','/nft':'nft','/smm':'smm','/channel':'channel'}
+    screens={'/trader':'trader','/earn':'earn','/fragment':'fragment','/admin':'admin','/profile':'account','/orders':'orders','/account':'account','/help':'guide','/support':'support','/premium':'premium','/stars':'stars','/gift':'gift','/nft':'nft','/smm':'smm','/channel':'channel'}
     selection='admin' if msg['text'].strip()=='🛡 Admin profil' else ('account' if msg['text'].strip()=='👤 Mening hisobim' else KEY_VIEWS.get(msg['text'].strip(),screens.get(command,'services')))
     if selection=='services':
         send_menu(chat['id'],user_id,send,owner)
