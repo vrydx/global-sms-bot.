@@ -207,7 +207,7 @@ def main_menu(user_id, owner=None):
         [{'text':'💎 NFT Market','callback_data':'nft'},{'text':'🏷 Username Market','callback_data':'fragment_names'}],
         [{'text':'📈 NFT Trader','callback_data':'trader'},{'text':'💰 Earn GRAM','callback_data':'earn'}],
         [{'text':'👤 Profil','callback_data':'account'},{'text':'📋 Buyurtmalar','callback_data':'orders'}],
-        [{'text':'💳 To‘lov holati','callback_data':'payment_status'},{'text':'📣 SMM','callback_data':'smm'}],
+        [{'text':'💳 To‘lovlar','callback_data':'fragment_checkout'},{'text':'📣 SMM','callback_data':'smm'}],
         [{'text':'📚 Qo‘llanma','callback_data':'guide'},{'text':'☎️ Yordam','callback_data':'support'}],
         [{'text':'📢 Rasmiy kanal','url':'https://t.me/davlatbei'}]]
     if role_for(user_id,owner)!='user':
@@ -504,10 +504,49 @@ def fragment_menu():
             [{'text':'💰 Earn GRAM','callback_data':'earn'}],
             [{'text':'💎 NFT market','callback_data':'nft'},{'text':'🧮 NFT narxi','callback_data':'portals_quotes'}],
             [{'text':'🏷 Kolleksion username','callback_data':'fragment_names'}],
+            [{'text':'💳 Avtomatik Stars to‘lovi','callback_data':'fragment_checkout'}],
             [{'text':'📣 Reklama / boshqa xizmatlar','callback_data':'fragment_other'}],
             [{'text':'📋 Buyurtmalarim','callback_data':'orders'},{'text':'👤 Profil','callback_data':'account'}],
             [{'text':'⬅️ Asosiy menyu','callback_data':'services'}]]
     return screen(title, rows)
+
+
+def fragment_checkout_page(uid,send):
+    # This page routes only to the existing durable Telegram XTR checkout.
+    # External Fragment and Portals products are deliberately not invoiced.
+    rows=[]
+    prices=premium.prices()
+    active=premium.enabled() and premium.pilot_allowed(uid)
+    text=['💳 Digital Market — Stars to‘lovi','━━━━━━━━━━━━━━━━',
+          'Telegram Stars (XTR) • 10% standart ustama (server sozlamasi asosida).',
+          '1. Mahsulotni tanlang.\n2. Telegram hisob-fakturasini tasdiqlang.\n3. To‘lov tasdiqlangach, bot yetkazadi yoki xato holatini tekshiradi.',
+          'Premium va Gift faqat to‘lovchi akkauntiga.']
+    markup=premium.markup_percent()
+    text[2]='Telegram Stars (XTR) • Ustama: '+(str(markup)+'%' if markup is not None else 'tekshirilmagan')
+    if active:
+        try:
+            balance=send('getMyStarBalance',{}).get('amount')
+        except Exception:
+            balance=None
+        if type(balance) is int and balance>=0:
+            for months,price in sorted(prices.items()):
+                if balance>=premium.COSTS[months] or premium.pay_first_allowed():
+                    rows.append([{'text':f'⭐ {months} oy • {price:,} Stars','callback_data':f'premium_plan:{months}'}])
+            rows.append([{'text':'🎁 Gift katalogi','callback_data':'gpage:0:0'}])
+            if premium.pay_first_allowed():
+                text.append('Cheklangan sinov rejimi. To‘lovdan so‘ng mavjud Stars qayta tekshiriladi. Yuborish natijasi noma’lum bo‘lsa qo‘lda tekshiruv talab qilinadi.')
+            elif not any(balance>=cost for cost in premium.COSTS.values()):
+                text.append('Premium zaxirasi yetarli emas. Gift uchun mavjudlik to‘lovdan avval tekshiriladi.')
+        else:
+            text.append('To‘lov zaxirasi tasdiqlanmadi. Hisob-faktura chiqarilmadi.')
+    else:
+        text.append('Haqiqiy to‘lov ushbu akkaunt uchun faol emas. Bepul buyurtma so‘rovini yuborish mumkin.')
+    text.append('Fragment orqali boshqa @username uchun Premium, kolleksion username va Portals NFT avtomatik yetkazilishi ulanmagan. Bu mahsulotlar uchun bot to‘lov olmaydi.')
+    rows.extend([[{'text':'⭐ Premium / bepul so‘rov','callback_data':'premium'},{'text':'🎁 Gift','callback_data':'gift'}],
+                 [{'text':'🏷 Username Market','callback_data':'fragment_names'},{'text':'💎 NFT','callback_data':'nft'}],
+                 [{'text':'📋 Buyurtmalarim','callback_data':'orders'},{'text':'💳 To‘lov holati','callback_data':'payment_status'}],
+                 [{'text':'⬅️ Fragment Market','callback_data':'fragment'}]])
+    return screen('\n\n'.join(text),rows)
 
 
 def fragment_stars_page():
@@ -1141,6 +1180,16 @@ def handle(update,send,owner=None):
             return
         value=callback.get('data','')
         if not subscription_gate(chat['id'],user_id,send,msg,owner): return
+        if value=='fragment_checkout':
+            text,markup=fragment_checkout_page(user_id,send)
+            if msg.get('text') and msg.get('message_id'):
+                try:
+                    send('editMessageText',{'chat_id':chat['id'],'message_id':msg['message_id'],'text':text,'reply_markup':markup})
+                    return
+                except TelegramError:
+                    pass
+            send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
+            return
         if value=='admin_finance':
             text,markup=admin_finance_page(user_id,owner,send)
             send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
@@ -1261,6 +1310,10 @@ def handle(update,send,owner=None):
         send('sendMessage',{'chat_id':chat['id'],'text':f'🆔 Sizning Telegram ID: {user_id}'})
         return
     if command not in ('/paysupport','/terms') and not subscription_gate(chat['id'],user_id,send,owner=owner): return
+    if command=='/pay':
+        text,markup=fragment_checkout_page(user_id,send)
+        send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
+        return
     if command=='/finance':
         text,markup=admin_finance_page(user_id,owner,send)
         send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
