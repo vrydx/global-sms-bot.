@@ -40,7 +40,7 @@ REGION_MAP=dict(REGIONS)
 def main_menu(user_id):
     status='Faol' if premium.enabled() else 'Hozircha faol emas'
     return (
-        f'💎 DAVLATBEI | Digital Shop\n━━━━━━━━━━━━━━\n⭐ Premium · 🌟 Stars · 🎁 Gift\n💎 Kolleksion sovg‘alar · 📣 SMM\n━━━━━━━━━━━━━━\n🆔 ID: {user_id}\n💳 To‘lov: {status}\n\n👇 Xizmatni tanlang!',
+        f'💎 Abdullokh × Davlatbek\n━━━━━━━━━━━━━━\n⭐ Premium · 🌟 Stars · 🎁 Gift\n💎 Kolleksion sovg‘alar · 📣 SMM\n━━━━━━━━━━━━━━\n🆔 ID: {user_id}\n💳 To‘lov: {status}\n\n👇 Xizmatni tanlang!',
         {'keyboard': [[{'text':x} for x in row] for row in MAIN_KEYS],
          'resize_keyboard':True,'is_persistent':True}
     )
@@ -48,7 +48,7 @@ def main_menu(user_id):
 def send_menu(chat_id,user_id,send):
     text,markup=main_menu(user_id)
     contact=premium.support()
-    caption=html.escape(text).replace('DAVLATBEI | Digital Shop','<b>DAVLATBEI | Digital Shop</b>',1)
+    caption=html.escape(text).replace('Abdullokh × Davlatbek','<b>Abdullokh × Davlatbek</b>',1)
     caption+='\n\n<a href="https://t.me/davlatbei">📢 Rasmiy kanal</a>'
     if contact:
         caption+=' · <a href="https://t.me/'+contact[1:]+'">☎️ Administrator</a>'
