@@ -73,6 +73,8 @@ Deno.serve(async(req)=>{
         if(r.state==="approved"&&r.query_id===b.query_id) return true;
         if(r.state!=="new"||Number(r.now_epoch)-Number(r.created)>1800) return false;
         const [res]=await tx.unsafe("select coalesce(sum(cost),0) as total from shop_private.orders where state in ('approved','delivering','review')");
+        const [smallActive]=await tx.unsafe("select count(*) as total from shop_private.orders where kind='gift' and upgrade=0 and cost<=50 and price<=55 and state in ('approved','delivering','review')");
+        if(Number(smallActive.total)>0) return false;
         if(b.balance<Number(res.total)+r.cost){
           // Only one small, explicitly enabled pay-first Gift at a time.
           if(b.pay_first!==true||r.kind!=="gift"||r.upgrade!==0||r.cost>50||r.price>55||r.price<r.cost||Number(res.total)!==0) return false;
