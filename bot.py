@@ -91,11 +91,54 @@ def digital_service(name):
 
 def nft_page():
     return screen('💎 NFT va kolleksion sovg‘alar\n\nTelegram Business ulash shart emas. Mavjud Gift va uni yangilash xarajatini Stars orqali xarid qilishingiz mumkin. Sovg‘a yuborilgach, uni Telegram profilingizda kolleksion sovg‘aga aylantirasiz. Tayyor noyob NFTni qayta sotish faol emas.',
-        [[{'text':'💎 Yangilash huquqli Gift xarid qilish','callback_data':'gpage:1:0'}],
+        [[{'text':'💎 NFTga yangilanadigan Gift katalogi','callback_data':'gpage:1:0'}],
          [{'text':'🎁 Oddiy Gift xarid qilish','callback_data':'gift'}],
          [{'text':'📦 Profilimdagi NFTlar','callback_data':'my_public_gifts'}],
          [{'text':'💳 To‘lov holati','callback_data':'payment_status'}],
          [{'text':'⬅️ Asosiy menyu','callback_data':'services'}]])
+
+def send_gift_card(chat_id,send,upgrade=False,page=0,previous=None):
+    """A live visual catalog, with Telegram's own sticker and a priced buy button."""
+    back_to={'text':'⬅️ NFT va Gift menyusi','callback_data':'nft'}
+    try:
+        items=list(premium.gift_catalog(send,upgrade).items())
+        if not items:
+            text=('💎 Hozir NFTga yangilanadigan Gift sotuvda yo‘q.\nYangi sovg‘alar chiqsa, katalog avtomatik yangilanadi.'
+                  if upgrade else '🎁 Hozir sotuvda Gift mavjud emas.')
+            rows=[[{'text':'🔄 Yangilash','callback_data':f'gpage:{int(upgrade)}:0'}]]
+            if upgrade:
+                rows.append([{'text':'🎁 Oddiy Giftlarni ko‘rish','callback_data':'gift'}])
+            rows.append([back_to])
+            send('sendMessage',{'chat_id':chat_id,'text':text,'reply_markup':{'inline_keyboard':rows}})
+            return
+        page=max(0,min(page,len(items)-1))
+        gid,(cost,label,item)=items[page]
+        price=premium.sale_price(cost)
+        title='NFTga yangilanadigan Gift' if upgrade else 'Telegram Gift'
+        rows=[[{'text':f'{label} {title} • {price} ⭐','callback_data':f'gplan:{int(upgrade)}:{gid}'}],
+              [{'text':f'🛒 Sotib olish — {price} ⭐','callback_data':f'gplan:{int(upgrade)}:{gid}'}]]
+        nav=[]
+        if page>0: nav.append({'text':'◀️','callback_data':f'gpage:{int(upgrade)}:{page-1}'})
+        nav.append({'text':f'{page+1} / {len(items)}','callback_data':'noop'})
+        if page+1<len(items): nav.append({'text':'▶️','callback_data':f'gpage:{int(upgrade)}:{page+1}'})
+        rows.extend([nav,[{'text':'🔄 Narx va mavjudlikni yangilash','callback_data':f'gpage:{int(upgrade)}:{page}'}],[back_to]])
+        markup={'inline_keyboard':rows}
+        file_id=item.get('sticker',{}).get('file_id')
+        if isinstance(file_id,str) and file_id:
+            try:
+                send('sendSticker',{'chat_id':chat_id,'sticker':file_id,'reply_markup':markup,'disable_notification':True})
+            except TelegramError:
+                send('sendMessage',{'chat_id':chat_id,'text':f'{label} {title}\nNarx: {price} ⭐\nRasmni yuklab bo‘lmadi.','reply_markup':markup})
+        else:
+            send('sendMessage',{'chat_id':chat_id,'text':f'{label} {title}\nNarx: {price} ⭐','reply_markup':markup})
+        if previous and previous.get('sticker') and previous.get('message_id'):
+            try:
+                send('editMessageReplyMarkup',{'chat_id':chat_id,'message_id':previous['message_id'],'reply_markup':{'inline_keyboard':[]}})
+            except TelegramError:
+                pass
+    except Exception:
+        send('sendMessage',{'chat_id':chat_id,'text':'Katalogni olish imkoni bo‘lmadi. To‘lov olinmadi.',
+             'reply_markup':{'inline_keyboard':[[{'text':'🔄 Qayta urinish','callback_data':f'gpage:{int(upgrade)}:0'}],[back_to]]}})
 
 def public_collectibles(user_id,send):
     rows=[]
@@ -338,17 +381,18 @@ def handle(update,send,owner=None):
             return
         gm=re.fullmatch(r'gplan:([01]):(\d{1,24})',value)
         gp=re.fullmatch(r'gpage:([01]):(\d{1,4})',value)
-        if gm or gp or value=='gift':
-            if gm:
-                text,markup=premium.gift_plan(send,gm[2],gm[1]=='1')
-            elif gp:
-                text,markup=premium.gift_page(send,gp[1]=='1',int(gp[2]))
-            else:
-                text,markup=premium.gift_page(send,False)
-            try:
-                send('editMessageText',{'chat_id':chat['id'],'message_id':msg['message_id'],'text':text,'reply_markup':markup})
-            except TelegramError:
-                send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
+        if gp or value=='gift':
+            send_gift_card(chat['id'],send,bool(gp and gp[1]=='1'),int(gp[2]) if gp else 0,msg)
+            return
+        if gm:
+            text,markup=premium.gift_plan(send,gm[2],gm[1]=='1')
+            if msg.get('text') and msg.get('message_id'):
+                try:
+                    send('editMessageText',{'chat_id':chat['id'],'message_id':msg['message_id'],'text':text,'reply_markup':markup})
+                    return
+                except TelegramError:
+                    pass
+            send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
             return
         match=re.fullmatch(r'premium_invoice:(3|6|12):(\d{1,6})',value)
         if match:
@@ -407,7 +451,8 @@ def handle(update,send,owner=None):
     if selection=='billing':
         text,markup=premium.payment_status(user_id,send),{'inline_keyboard':[[{'text':'💎 NFT va kolleksion sovg‘alar','callback_data':'nft'}],[{'text':'⬅️ Asosiy menyu','callback_data':'services'}]]}
     elif selection=='gift':
-        text,markup=premium.gift_page(send,False)
+        send_gift_card(chat['id'],send)
+        return
     else:
         text,markup=view(selection,chat['id'],user_id)
     send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
