@@ -38,7 +38,7 @@ def main():
         def do_GET(self):
             if self.path in ('/','/healthz'):
                 self.reply(200,b'Country directory service running.\n' if token else b'Service running. Bot token not configured.\n')
-            elif self.path=='/banner.png': self.reply(200,banner.png(),'image/png')
+            elif self.path in ('/banner.png','/banner-abdullokh-davlatbek-v2.png'): self.reply(200,banner.png(),'image/png')
             else: self.reply(404)
         def receive_sms_test(self):
             if not token or not sms_test.ready(): return self.reply(503)
