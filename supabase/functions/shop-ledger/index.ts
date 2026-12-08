@@ -73,21 +73,24 @@ Deno.serve(async(req)=>{
         if(r.state==="approved"&&r.query_id===b.query_id) return true;
         if(r.state!=="new"||Number(r.now_epoch)-Number(r.created)>1800) return false;
         const [res]=await tx.unsafe("select coalesce(sum(cost),0) as total from shop_private.orders where state in ('approved','delivering','review')");
-        const [smallActive]=await tx.unsafe("select count(*) as total from shop_private.orders where kind='gift' and upgrade=0 and cost<=50 and price<=55 and state in ('approved','delivering','review')");
-        if(Number(smallActive.total)>0) return false;
-        if(b.balance<Number(res.total)+r.cost){
-          // Only one small, explicitly enabled pay-first Gift at a time.
-          if(b.pay_first!==true||r.kind!=="gift"||r.upgrade!==0||r.cost>50||r.price>55||r.price<r.cost||Number(res.total)!==0) return false;
-          // Stop zero-stock trials after any refund, pending manual reconciliation.
-          const [failed]=await tx.unsafe("select count(*) as total from shop_private.orders where kind='gift' and upgrade=0 and price<=55 and state='refunded'");
+        // Serialize orders financed by their own incoming payment.
+        const [active]=await tx.unsafe("select count(*) as total from shop_private.orders where pay_first and state in ('approved','delivering','review')");
+        if(Number(active.total)>0) return false;
+        const payFirst=b.balance<Number(res.total)+r.cost;
+        if(payFirst){
+          if(b.pay_first!==true||r.price<r.cost||Number(res.total)!==0) return false;
+          const [failed]=await tx.unsafe("select count(*) as total from shop_private.orders where pay_first and state in ('refunded','review')");
           if(Number(failed.total)>0) return false;
+          // One real small Gift must succeed before enabling higher value checkouts.
+          const [verified]=await tx.unsafe("select count(*) as total from shop_private.orders where pay_first and kind='gift' and upgrade=0 and cost<=50 and price<=55 and state='fulfilled'");
+          if(Number(verified.total)===0&&(r.kind!=="gift"||r.upgrade!==0||r.cost>50||r.price>55)) return false;
         }
         if(r.kind==="gift"){
           if(b.gift_cost!==r.cost||!integer(b.gift_limit,1)) return false;
           const [count]=await tx.unsafe("select count(*) as total from shop_private.orders where kind='gift' and gift_id=$1 and state in ('approved','delivering','review')",[r.gift_id]);
           if(Number(count.total)>=b.gift_limit) return false;
         } else if(r.kind!=="premium") return false;
-        await tx.unsafe("update shop_private.orders set state='approved',query_id=$1 where id=$2",[b.query_id,b.id]);
+        await tx.unsafe("update shop_private.orders set state='approved',query_id=$1,pay_first=$3 where id=$2",[b.query_id,b.id,payFirst]);
         return true;
       });
       return json({ok});
