@@ -69,64 +69,9 @@ def platform_help(key):
     name,url = SERVICES[key]
     return (name+' - account support\n\nUse the platform\'s official verification and recovery process with a number you control. The bot does not obtain third-party login codes.', {'inline_keyboard': [[{'text': 'Official help', 'url': url}], [{'text': 'Back', 'callback_data': 'account_help'}]]})
 
-class NoTempRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
 def temp_account_view(chat_id, user_id, page=0):
-    """Read-only list of private rentals already assigned to the configured owner."""
-    rows = [[{'text':'Back','callback_data':'private_sms'}]]
-    title = 'My Temp Number account'
-    owner = os.environ.get('TELEGRAM_OWNER_ID','').strip()
-    if not owner.isascii() or not owner.isdecimal() or int(owner)<=0:
-        return (title+'\n\nOwner access is not configured. Set TELEGRAM_OWNER_ID in Render first.', {'inline_keyboard':rows})
-    if chat_id != int(owner) or user_id != int(owner):
-        return (title+'\n\nOnly the configured owner may view this account.', {'inline_keyboard':rows})
-    key = os.environ.get('TEMP_NUMBER_API_KEY','').strip()
-    if not key:
-        rows.insert(0,[{'text':'Temp Number account dashboard','url':'https://temp-number.com/'}])
-        return (title+'\n\nNot connected. Configure your own REST API key securely in Render. This feature only lists existing private rentals; it does not buy numbers or access messages.', {'inline_keyboard':rows})
-    try:
-        req=urllib.request.Request('https://api.temp-number.com/v1/numbers',headers={'Authorization':'Bearer '+key,'Accept':'application/json'},method='GET')
-        with urllib.request.build_opener(NoTempRedirect()).open(req,timeout=10) as res:
-            data=res.read(1048577)
-        if len(data)>1048576: raise ValueError('Response too large')
-        body=json.loads(data)
-        items=body.get('data') if isinstance(body,dict) else None
-        if not isinstance(items,list): raise ValueError('Invalid response')
-    except urllib.error.HTTPError as error:
-        return (title+'\n\nProvider request failed (HTTP '+str(error.code)+'). Check your account settings and API key.', {'inline_keyboard':rows})
-    except (OSError,ValueError,TypeError):
-        return (title+'\n\nProvider unavailable or returned unexpected data. Try again later.', {'inline_keyboard':rows})
-    records=[]
-    for item in items:
-        if not isinstance(item,dict): continue
-        number=item.get('phone_number')
-        if not isinstance(number,str) or not re.fullmatch(r'\+[1-9]\d{6,14}',number): continue
-        country=item.get('country_code')
-        country=country.lower() if isinstance(country,str) and re.fullmatch(r'[A-Za-z]{2}',country) else ''
-        status=item.get('status')
-        status=status if status in ('active','expired','cancelled','refunded') else 'unknown'
-        records.append((COUNTRIES.get(country,country.upper() or 'Unknown country'),number,status))
-    records.sort()
-    size=12
-    pages=max(1,(len(records)+size-1)//size)
-    page=min(max(0,page),pages-1)
-    lines=[title,'',f'{len(records)} private rentals on your account. Page {page+1}/{pages}.']
-    last=None
-    for country,number,status in records[page*size:(page+1)*size]:
-        if country!=last:
-            lines+=['',country]
-            last=country
-        lines.append(number+' | '+status)
-    if not records: lines+=['','No private rentals were returned.']
-    nav=[]
-    if page: nav.append({'text':'Previous','callback_data':f'temp_account:{page-1}'})
-    if page+1<pages: nav.append({'text':'Next','callback_data':f'temp_account:{page+1}'})
-    if nav: rows.insert(0,nav)
-    rows.insert(0,[{'text':'Refresh my rentals','callback_data':f'temp_account:{page}'}])
-    lines+=['','Account list only. No purchases or SMS access.']
-    return ('\n'.join(lines),{'inline_keyboard':rows})
+    """Report the unavailable integration without sending credentials to an unverified endpoint."""
+    return ('My Temp Number account\n\nNot connected. No verified private-number API is configured. No numbers or messages have been retrieved.', {'inline_keyboard':[[{'text':'Back','callback_data':'private_sms'}]]})
 
 def private_sms_setup(chat_id=None, user_id=None):
     cfg = sms_test.config()
