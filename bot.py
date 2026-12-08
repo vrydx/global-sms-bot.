@@ -1,5 +1,6 @@
 """Country directory for public SMS website links; never reads inboxes or OTPs."""
 import json, os, re, secrets, urllib.request, urllib.error
+import sms_test
 COUNTRIES = dict(x.split(':',1) for x in '''ar:Argentina at:Austria au:Australia bd:Bangladesh be:Belgium br:Brazil ca:Canada ch:Switzerland cl:Chile cn:China co:Colombia cz:Czechia de:Germany dk:Denmark ee:Estonia eg:Egypt es:Spain fi:Finland fr:France gb:United_Kingdom ge:Georgia hk:Hong_Kong hr:Croatia id:Indonesia ie:Ireland il:Israel in:India ir:Iran it:Italy jp:Japan kr:South_Korea kz:Kazakhstan lt:Lithuania lv:Latvia mm:Myanmar mo:Macao mu:Mauritius mx:Mexico my:Malaysia ng:Nigeria nl:Netherlands no:Norway nz:New_Zealand pe:Peru ph:Philippines pk:Pakistan pl:Poland pr:Puerto_Rico pt:Portugal ro:Romania rs:Serbia ru:Russia se:Sweden sg:Singapore th:Thailand tl:Timor-Leste tr:Turkey tw:Taiwan ua:Ukraine us:United_States ve:Venezuela vn:Vietnam za:South_Africa'''.split())
 COUNTRIES = {k:v.replace('_',' ') for k,v in COUNTRIES.items()}
 SOURCES = {k: [] for k in COUNTRIES}
@@ -50,7 +51,7 @@ def services_menu():
         [{'text': 'Private SMS setup', 'callback_data': 'private_sms'}],
         [{'text': 'Account help', 'callback_data': 'account_help'}],
     ]
-    return ('Main menu\n\nChoose an option. Demo codes are for testing only; private SMS setup is not connected.', {'inline_keyboard': rows})
+    return ('Main menu\n\nDemo codes are for testing only. Private SMS transport test: '+('configured' if sms_test.ready() else 'not configured')+'.', {'inline_keyboard': rows})
 
 def account_help():
     buttons = [{'text': name, 'callback_data': 'help:'+key} for key,(name,url) in SERVICES.items()]
@@ -63,7 +64,9 @@ def platform_help(key):
     return (name+' - account support\n\nUse the platform\'s official verification and recovery process with a number you control. The bot does not obtain third-party login codes.', {'inline_keyboard': [[{'text': 'Official help', 'url': url}], [{'text': 'Back', 'callback_data': 'account_help'}]]})
 
 def private_sms_setup():
-    return ('Private SMS setup\n\nFor your own application, a dedicated SMS number and an authorized provider account can support legitimate testing or business messaging. Provider setup and billing must be completed through your own provider account.\n\nStatus: not connected. No purchases or real SMS delivery are enabled. Do not share API keys or verification codes in this chat.', {'inline_keyboard': [[{'text': 'Back to services', 'callback_data': 'services'}]]})
+    rows = [[{'text':'Start private SMS test','callback_data':'private_test'}]] if sms_test.ready() else []
+    rows.append([{'text':'Back','callback_data':'services'}])
+    return ('Private SMS transport test\n\nStatus: '+('configured' if sms_test.ready() else 'provider setup required')+'.\nTests a number you control with an exact locally generated test message. No third-party OTPs or number purchases. Do not share credentials here.', {'inline_keyboard':rows})
 
 def flag(code):
     return ''.join(chr(127397+ord(c)) for c in code.upper())
@@ -118,6 +121,9 @@ def handle(update, send, owner=None):
         chat=msg.get('chat',{})
         if chat.get('type')!='private' or (owner and callback.get('from',{}).get('id')!=owner): return
         value=callback.get('data','')
+        if value == 'private_test':
+            sms_test.start(chat['id'],callback.get('from',{}).get('id'),send)
+            return
         if value == 'demo_otp':
             send('sendMessage', {'chat_id':chat['id'], 'text':demo_otp()})
             return
@@ -142,6 +148,9 @@ def handle(update, send, owner=None):
         send('sendMessage', {'chat_id':chat['id'], 'text':demo_otp()})
         return
     command = text.split(maxsplit=1)[0].split('@',1)[0].lower() if text else ''
+    if command == '/smstest':
+        sms_test.start(chat['id'],msg.get('from',{}).get('id'),send)
+        return
     if command in ('/services','/start','/new','/menu'):
         text,markup=services_menu()
     elif command == '/countries':
