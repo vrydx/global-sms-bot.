@@ -74,6 +74,18 @@ def main():
             bot.prepare_join_links(send,identity['id'])
             # Read-only diagnostics; do not create invoices or spend Stars at startup.
             print('Shop ledger: '+premium.store_health(),flush=True)
+            # Read-only, aggregate catalog health. Never send a gift in a startup probe.
+            try:
+                catalog= premium.gift_catalog(send,False)
+                upgrade_prices=[premium.sale_price(item[0]+item[2]['upgrade_star_count'])
+                                for item in catalog.values()
+                                if isinstance(item[2].get('upgrade_star_count'),int)
+                                and item[2]['upgrade_star_count']>0]
+                print('Shop catalog: '+str(len(catalog))+' Gifts; '+str(len(upgrade_prices))+
+                      ' upgradable; minimum upgrade-included price: '+
+                      (str(min(upgrade_prices))+' Stars' if upgrade_prices else 'unavailable'),flush=True)
+            except Exception as error:
+                print('Shop catalog check failed: '+type(error).__name__,flush=True)
             try:
                 balance=send('getMyStarBalance',{}).get('amount')
                 print('Shop funding: '+str(balance if isinstance(balance,int) else 'unverified')+' Stars',flush=True)
