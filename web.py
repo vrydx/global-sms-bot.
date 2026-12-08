@@ -85,7 +85,7 @@ def main():
                     rate,items=bot._portals_quotes(partner_key)
                     print('Portals API: authenticated; read-only listing sample: '+str(len(items))+' eligible NFTs',flush=True)
                 except Exception as error:
-                    print('Portals API: verification failed ('+type(error).__name__+')',flush=True)
+                    print('Portals API: verification failed ('+type(error).__name__+'; HTTP '+str(getattr(error,'code','unknown'))+')',flush=True)
             else:
                 print('Portals API: not configured',flush=True)
             # Confirm official collectible preview metadata without sending a message
@@ -141,7 +141,8 @@ def main():
                     {'command':'account','description':'Mening hisobim'},
                     {'command':'help','description':'Qo‘llanma'},
                     {'command':'premium','description':'Telegram Premium'},
-                    {'command':'stars','description':'Telegram Stars'},
+                    {'command':'trader','description':'NFT Trader'},
+                    {'command':'earn','description':'Earn GRAM / Staking'},
                     {'command':'gift','description':'Telegram Gift'},
                     {'command':'nft','description':'Kolleksion sovg‘alar'},
                     {'command':'business','description':'Business ulanishi'},
