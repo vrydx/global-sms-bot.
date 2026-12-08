@@ -228,52 +228,108 @@ def show_subscription(send,callback_message,payload):
         while len(_prompts)>2048:
             _prompts.popitem(last=False)
 
-def subscription_gate(chat_id,user_id,send,callback_message=None):
-    """Check configured public channels on every protected interaction."""
+_join_links={}
+_join_lock=threading.Lock()
+
+def required_channels():
     raw=os.environ.get('REQUIRED_CHANNELS','').strip()
-    if not raw:
-        return True
     channels=[]
     for item in raw.split(','):
         channel=item.strip()
         if channel.startswith('https://t.me/'):
             channel='@'+channel.removeprefix('https://t.me/').strip('/')
-        if not channel.startswith('@'):
+        if not channel.startswith('@') and not channel.startswith('-100'):
             channel='@'+channel
-        if not re.fullmatch(r'@[A-Za-z0-9_]{5,32}',channel):
-            show_subscription(send,callback_message,{'chat_id':chat_id,'text':'Obuna sozlamalarida xatolik bor. Administratorga murojaat qiling.'})
-            return False
+        if not re.fullmatch(r'@[A-Za-z0-9_]{5,32}|-100[0-9]{5,16}',channel):
+            raise ValueError('Required channel is invalid')
         if channel.lower() not in [x.lower() for x in channels]:
             channels.append(channel)
+    return channels
+
+def membership(user_id,send,owner=None):
+    if owner and user_id==owner:
+        return []
+    channels=required_channels()
     missing=[]
+    for index,channel in enumerate(channels):
+        member=send('getChatMember',{'chat_id':channel,'user_id':user_id})
+        status=member.get('status')
+        # Only the verified owner of the primary required channel can bypass
+        # all channels when an explicit owner ID is not configured.
+        if index==0 and owner is None and status=='creator':
+            return []
+        if status not in ('creator','administrator','member') and not (status=='restricted' and member.get('is_member') is True):
+            missing.append(channel)
+    return missing
+
+def request_link(channel,send):
+    # Reuse one short-lived join-request link, not a link per visitor.
+    with _join_lock:
+        now=int(time.time())
+        saved=_join_links.get(channel)
+        if saved and saved[1]>now+300:
+            return saved[0]
+        expires=now+86400
+        result=send('createChatInviteLink',{'chat_id':channel,'name':'Majburiy obuna - zayavka','creates_join_request':True,'expire_date':expires})
+        url=result.get('invite_link','')
+        if result.get('creates_join_request') is not True or not re.fullmatch(r'https://t\.me/(?:\+|joinchat/)[A-Za-z0-9_-]+',url):
+            raise TelegramError('Join-request link unavailable')
+        _join_links[channel]=(url,expires)
+        return url
+
+def prepare_join_links(send,bot_id):
+    for channel in required_channels():
+        try:
+            info=send('getChatMember',{'chat_id':channel,'user_id':bot_id})
+            if info.get('status')=='administrator' and info.get('can_invite_users') is True:
+                request_link(channel,send)
+                print('Subscription: join-request link ready for '+channel,flush=True)
+            else:
+                print('Subscription: admin invite permission missing for '+channel,flush=True)
+        except (TelegramError,ValueError):
+            print('Subscription: join-request link unavailable for '+channel,flush=True)
+
+def subscription_gate(chat_id,user_id,send,callback_message=None,owner=None):
     try:
-        for channel in channels:
-            member=send('getChatMember',{'chat_id':channel,'user_id':user_id})
-            status=member.get('status')
-            if status not in ('creator','administrator','member') and not (status=='restricted' and member.get('is_member') is True):
-                missing.append(channel)
-    except TelegramError:
-        show_subscription(send,callback_message,{'chat_id':chat_id,'text':'Obunani tekshirib bo‘lmadi. Bot kanal administratori ekanini tekshiring va qayta urinib ko‘ring.',
-             'reply_markup':{'inline_keyboard':[[{'text':'🔄 Qayta tekshirish','callback_data':'check_subscription'}]]}})
+        missing=membership(user_id,send,owner)
+    except (TelegramError,ValueError):
+        show_subscription(send,callback_message,{'chat_id':chat_id,'text':'🔒 Obunani tekshirib bo‘lmadi. Administratorga murojaat qiling.',
+            'reply_markup':{'inline_keyboard':[[{'text':'🔄 Qayta tekshirish','callback_data':'check_subscription'}]]}})
         return False
     if not missing:
         with _prompt_lock:
             _prompts.pop(chat_id,None)
         return True
-    rows=[[{'text':'📢 '+channel,'url':'https://t.me/'+channel[1:]}] for channel in missing]
-    rows.append([{'text':'✅ Obuna bo‘ldim — tekshirish','callback_data':'check_subscription'}])
-    show_subscription(send,callback_message,{'chat_id':chat_id,'text':'🔒 Majburiy obuna\n\nBotdan foydalanish uchun quyidagi kanallarga a’zo bo‘ling. So‘ng tekshirish tugmasini bosing.',
-         'reply_markup':{'inline_keyboard':rows}})
+    rows=[]
+    unavailable=False
+    for channel in missing:
+        try:
+            url=request_link(channel,send)
+            rows.append([{'text':'📨 Zayavka yuborish — '+channel,'url':url}])
+        except TelegramError:
+            unavailable=True
+    rows.append([{'text':'✅ Obunani tekshirish','callback_data':'check_subscription'}])
+    text='🔒 Majburiy obuna\n\nKanalga zayavka yuboring. Admin tasdiqlagandan keyin tekshirish tugmasini bosing. Tasdiqlanmaguncha bot ochilmaydi.'
+    if unavailable:
+        text+='\n\nKanalga zayavka havolasi hozir mavjud emas. Admin @dt_571 ga murojaat qiling.'
+    show_subscription(send,callback_message,{'chat_id':chat_id,'text':text,'reply_markup':{'inline_keyboard':rows}})
     return False
 
 def handle(update,send,owner=None):
     if 'business_connection' in update:
         connection=update['business_connection']
-        if not owner or connection.get('user',{}).get('id')==owner:
-            business_shop.remember(connection)
+        business_shop.remember(connection)
         return
     if 'pre_checkout_query' in update:
-        premium.precheckout(update['pre_checkout_query'],send)
+        q=update['pre_checkout_query']
+        try:
+            allowed=not membership(q.get('from',{}).get('id'),send,owner)
+        except (TelegramError,ValueError):
+            allowed=False
+        if allowed:
+            premium.precheckout(q,send)
+        else:
+            send('answerPreCheckoutQuery',{'pre_checkout_query_id':q['id'],'ok':False,'error_message':'Kanalga a’zo bo‘ling. Pul olinmadi.'})
         return
     if 'successful_payment' in update.get('message',{}):
         premium.payment(update['message'],send)
@@ -284,10 +340,10 @@ def handle(update,send,owner=None):
         msg=callback.get('message',{})
         chat=msg.get('chat',{})
         user_id=callback.get('from',{}).get('id')
-        if chat.get('type')!='private' or not user_id or (owner and user_id!=owner):
+        if chat.get('type')!='private' or not user_id or chat.get('id')!=user_id:
             return
         value=callback.get('data','')
-        if not subscription_gate(chat['id'],user_id,send,msg): return
+        if not subscription_gate(chat['id'],user_id,send,msg,owner): return
         if value=='check_subscription':
             try:
                 send('editMessageText',{'chat_id':chat['id'],'message_id':msg['message_id'],'text':'✅ Obuna tasdiqlandi.'})
@@ -358,8 +414,7 @@ def handle(update,send,owner=None):
     if command=='/id':
         send('sendMessage',{'chat_id':chat['id'],'text':f'🆔 Sizning Telegram ID: {user_id}'})
         return
-    if owner and user_id!=owner:
-        return
+    if command not in ('/paysupport','/terms') and not subscription_gate(chat['id'],user_id,send,owner=owner): return
     if command in ('/business','/mycollectibles','/paymentstatus','/nftinfo'):
         if command=='/business':
             text,markup=business_shop.status(user_id,send),None
@@ -381,7 +436,6 @@ def handle(update,send,owner=None):
         else:
             send('sendMessage',{'chat_id':chat['id'],'text':premium.TERMS})
         return
-    if not subscription_gate(chat['id'],user_id,send): return
     if command=='/testotp':
         send('sendMessage',{'chat_id':chat['id'],'text':demo_code()})
         return
