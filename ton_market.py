@@ -52,6 +52,46 @@ def request(path):
         if len(body)>6000000: raise RuntimeError('Catalog too large')
         return json.loads(body)
 
+def wallet_address(value):
+    """Validate public mainnet address, never accept private keys or mnemonics."""
+    import binascii
+    if not isinstance(value,str): return ''
+    if re.fullmatch(r'0:[0-9a-fA-F]{64}',value): return value.lower()
+    if not re.fullmatch(r'[A-Za-z0-9_-]{48}',value): return ''
+    try:
+        raw=base64.urlsafe_b64decode(value)
+        if len(raw)!=36 or raw[0] not in (0x11,0x51) or raw[1]!=0: return ''
+        if binascii.crc_hqx(raw[:34],0).to_bytes(2,'big')!=raw[34:]: return ''
+        return '0:'+raw[2:34].hex()
+    except (ValueError,TypeError): return ''
+
+def wallet_balance(address):
+    normalized=wallet_address(address)
+    if not normalized: raise ValueError('Invalid public mainnet address')
+    data=request('accounts/'+urllib.parse.quote(normalized,safe=':'))
+    if not isinstance(data,dict) or wallet_address(data.get('address'))!=normalized:
+        raise ValueError('Account response mismatch')
+    balance=data.get('balance')
+    if type(balance) is not int or not 0<=balance<10**24:
+        raise ValueError('Invalid account balance')
+    return Decimal(balance)/Decimal(10**9)
+
+def wallet_page(address=''):
+    rows=[[{'text':'⬅️ Hamyon va xaridlar','callback_data':'customer_wallet'}]]
+    title='💎 Tonkeeper • TonAPI\n━━━━━━━━━━━━━━━━\n'
+    if not address:
+        return title+'Ochiq hamyon balansini tekshirish uchun Tonkeeper → Receive / Add Funds orqali GRAM (TON) manzilini nusxalang.\n\n/tonwallet MANZIL\n\nFaqat ochiq manzil yuboring. Maxfiy 12/24 so‘z, parol va kalit kerak emas. Balans tekshiruvi egalik isboti yoki pul o‘tkazish emas.',{'inline_keyboard':rows}
+    normalized=wallet_address(address)
+    if not normalized:
+        return title+'Mainnet ochiq manzili noto‘g‘ri. Tonkeeper’dan to‘liq GRAM (TON) manzilini nusxalang. Maxfiy kalit yubormang.',{'inline_keyboard':rows}
+    try:
+        balance=wallet_balance(normalized)
+        text=title+'GRAM (TON) balansi: '+format(balance,'f')+'\n\nOchiq blokcheyn ma’lumoti. Bu bot yoki provayder depoziti emas. Pul yechilmaydi va manzil saqlanmaydi.'
+        rows.insert(0,[{'text':'🔎 Tonviewer’da tekshirish','url':'https://tonviewer.com/'+normalized}])
+    except Exception:
+        text=title+'TonAPI hozir balansni tasdiqlamadi. Birozdan keyin shu buyruqni qayta yuboring. Soxta balans ko‘rsatilmaydi.'
+    return text,{'inline_keyboard':rows}
+
 def photo_url(item):
     for p in sorted(item.get('previews') or [],key=lambda x: 0 if x.get('resolution')=='500x500' else 1):
         url=p.get('url','')
