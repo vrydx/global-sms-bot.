@@ -165,6 +165,8 @@ def main():
                     {'command':'numbers','description':'Collectible +888'},
                     {'command':'donat','description':'Barcha o‘yinlar — Donat Market'},
                     {'command':'profile','description':'Mening profilim'},
+                    {'command':'wallet','description':'Hamyon va xaridlar'},
+                    {'command':'stars','description':'Rasmiy Stars olish'},
                     {'command':'orders','description':'Buyurtmalarim'},
                     {'command':'account','description':'Mening hisobim'},
                     {'command':'help','description':'Qo‘llanma'},
