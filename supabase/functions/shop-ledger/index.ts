@@ -40,13 +40,26 @@ Deno.serve(async(req)=>{
       const [row]=await sql.unsafe("select * from shop_private.orders where id=$1 and uid=$2",[b.id,b.uid]);
       return json({row:normalize(row)});
     }
-    if(b.op==="create"){
+    if(b.op==="create"||b.op==="request"){
       const premium=b.kind==="premium";
       const gift=b.kind==="gift";
       if((!premium&&!gift)|| !integer(b.price,1,100000)||!integer(b.cost,1,b.price)||
           (premium&&(![3,6,12].includes(b.months)||b.upgrade!==0||b.gift_id!==null||!b.id.startsWith("premium:")))||
           (gift&&(b.months!==0||![0,1].includes(b.upgrade)||typeof b.gift_id!=="string"||!/^\d{1,24}$/.test(b.gift_id)||!b.id.startsWith("gift:"))))
         return json({error:"order"},400);
+      if(b.op==="request"){
+        const out=await sql.begin(async(tx)=>{
+          await tx.unsafe("set local lock_timeout='2000ms'");
+          await tx.unsafe("select pg_advisory_xact_lock(176491572)");
+          const [existing]=await tx.unsafe("select id from shop_private.orders where uid=$1 and state='requested' and kind=$2 and months=$3 and gift_id is not distinct from $4 and upgrade=$5 order by created desc limit 1",[b.uid,b.kind,b.months,b.gift_id,b.upgrade]);
+          if(existing) return {ok:true,existing:true,id:existing.id};
+          const [count]=await tx.unsafe("select count(*) as total from shop_private.orders where uid=$1 and state='requested' and created >= extract(epoch from now())::bigint-86400",[b.uid]);
+          if(Number(count.total)>=10) return {ok:false,limit:true};
+          const rows=await tx.unsafe("insert into shop_private.orders (id,uid,months,price,cost,created,state,kind,gift_id,upgrade) values ($1,$2,$3,$4,$5,extract(epoch from now())::bigint,'requested',$6,$7,$8) returning id",[b.id,b.uid,b.months,b.price,b.cost,b.kind,b.gift_id,b.upgrade]);
+          return {ok:rows.length===1,id:b.id};
+        });
+        return json(out);
+      }
       const rows=await sql.unsafe("insert into shop_private.orders (id,uid,months,price,cost,created,state,kind,gift_id,upgrade) values ($1,$2,$3,$4,$5,extract(epoch from now())::bigint,'new',$6,$7,$8) on conflict (id) do nothing returning id",[b.id,b.uid,b.months,b.price,b.cost,b.kind,b.gift_id,b.upgrade]);
       return json({ok:rows.length===1});
     }
