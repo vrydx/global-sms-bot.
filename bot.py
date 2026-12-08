@@ -23,13 +23,13 @@ MAIN_KEYS = [
     ['🛍 Fragment Market'],
     ['📋 Buyurtmalar', '👤 Mening profilim'],
     ['💳 Hisob to‘ldirish'],
-    ['⭐ Premium', '🌟 Stars'],
+    ['⭐ Premium'],
     ['🎁 Gift', '💎 NFT'],
     ['📈 NFT Trader', '💰 Earn GRAM'],
     ['📣 SMM xizmatlari', '📢 Kanalimiz'],
     ['📚 Qo‘llanma', '☎️ Murojaat'],
 ]
-KEY_VIEWS = dict(zip(sum(MAIN_KEYS, []), ['fragment','orders','account','billing','premium','stars','gift','nft','trader','earn','smm','channel','guide','support']))
+KEY_VIEWS = dict(zip(sum(MAIN_KEYS, []), ['fragment','orders','account','billing','premium','gift','nft','trader','earn','smm','channel','guide','support']))
 
 def role_for(user_id, owner=None):
     """Explicit numeric allowlist; no username-based or self-granted roles."""
@@ -203,7 +203,7 @@ def main_menu(user_id, owner=None):
     status='Faol' if premium.enabled() else 'Hozircha faol emas'
     keys = MAIN_KEYS + ([['🛡 Admin profil']] if role_for(user_id, owner) != 'user' else [])
     return (
-        f'💎 Abdullokh × Davlatbek\n━━━━━━━━━━━━━━\n⭐ Premium · 🌟 Stars · 🎁 Gift\n💎 Kolleksion sovg‘alar · 📣 SMM\n━━━━━━━━━━━━━━\n🆔 ID: {user_id}\n💳 To‘lov: {status}\n\n👇 Xizmatni tanlang!',
+        f'💎 Abdullokh × Davlatbek\n━━━━━━━━━━━━━━\n⭐ Premium · 🎁 Gift · 💎 NFT\n📈 NFT Trader · 💰 Earn GRAM · 📣 SMM\n━━━━━━━━━━━━━━\n🆔 ID: {user_id}\n💳 To‘lov: {status}\n\n👇 Xizmatni tanlang!',
         {'keyboard': [[{'text':x} for x in row] for row in keys],
          'resize_keyboard':True,'is_persistent':True}
     )
@@ -442,14 +442,15 @@ def fragment_menu():
     provider_status = ('API kaliti bor — tekshiruv talab qilinadi' if fragment_key() else 'API kaliti ulanmagan')
     nft_status = ('API kaliti bor — tekshiruv talab qilinadi' if os.getenv('NFT_PROVIDER_API_KEY','').strip() else 'API kaliti ulanmagan')
     title = ('🛍 FRAGMENT MARKET\n━━━━━━━━━━━━━━\n'
-             'Premium • Stars • Gift • NFT • Username\n'
+             'Premium • Gift • NFT • Username\n'
              + line + '\n\n'
              'Premium narxlari — shartli hisoblash namunasi, joriy bozor narxi emas; '
              'yakuniy narx provayderdan olinadi. Ustama va komissiya hisobga olinadi.\n'
              'StarsAPI: '+provider_status+'\nPortals: '+nft_status+'\n\n'
              'Avtomatik provayder savdosi hali ochilmagan. To‘lov olinmaydi.')
     rows = [[{'text':f'⭐ Premium {m} oy','callback_data':f'fragselect:premium:{m}'} for m in (3,6,12)],
-            [{'text':'🌟 Stars xaridi','callback_data':'fragment_stars'},{'text':'🎁 Gift','callback_data':'gift'}],
+            [{'text':'🎁 Gift','callback_data':'gift'},{'text':'📈 NFT Trader','callback_data':'trader'}],
+            [{'text':'💰 Earn GRAM','callback_data':'earn'}],
             [{'text':'💎 NFT market','callback_data':'nft'},{'text':'🧮 NFT narxi','callback_data':'portals_quotes'}],
             [{'text':'🏷 Kolleksion username','callback_data':'fragment_names'}],
             [{'text':'📣 Reklama / boshqa xizmatlar','callback_data':'fragment_other'}],
@@ -459,12 +460,7 @@ def fragment_menu():
 
 
 def fragment_stars_page():
-    rows = [[{'text':f'{n:,} ⭐','callback_data':f'fragselect:stars:{n}'} for n in group]
-            for group in ((50,100,250),(500,1000,2500),(5000,10000))]
-    rows.append([{'text':'✍️ Boshqa miqdor','callback_data':'fragselect:stars:0'}])
-    rows.append(fragment_back())
-    return screen('🌟 Stars xaridi\n\nMiqdorni tanlang, keyin qabul qiluvchining @username’ini kiriting. '
-                  'Provayder narxi, komissiya va ustama asosida hisoblanadi. Hozir bu narx hisoblash rejimi; to‘lov olinmaydi.',rows)
+    return screen('Stars sotib olish xizmati olib tashlangan. Premium va Gift uchun Stars orqali to‘lov alohida saqlangan.',[fragment_back()])
 
 
 def fragment_names_page():
@@ -510,8 +506,10 @@ def fragment_valid_username(value):
 
 def fragment_quote_page(product, amount, recipient):
     username=fragment_valid_username(recipient)
-    if not username or type(amount) is not int or not ((product=='premium' and amount in (3,6,12)) or (product=='stars' and 50<=amount<=100000)):
-        return screen('Username yoki miqdor noto‘g‘ri. /fragpremium 3 @username yoki /fragstars 100 @username shaklida yozing.',[fragment_back()])
+    if product=='stars':
+        return fragment_stars_page()
+    if not username or type(amount) is not int or not (product=='premium' and amount in (3,6,12)):
+        return screen('Username yoki muddat noto‘g‘ri. /fragpremium 3 @username shaklida yozing.',[fragment_back()])
     title=f'{"⭐ Premium — "+str(amount)+" oy" if product=="premium" else "🌟 "+str(amount)+" Stars"}\nQabul qiluvchi: @{username}\n'
     key=fragment_key()
     if not key:
@@ -545,7 +543,7 @@ def fragment_quote_page(product, amount, recipient):
 
 
 def fragment_prompt(chat_id,uid,product,amount,send):
-    if not ((product=='premium' and amount in (3,6,12)) or (product=='stars' and (amount==0 or 50<=amount<=100000))):
+    if not (product=='premium' and amount in (3,6,12)):
         return
     prompt=('Miqdor va username yozing: 100 @username' if amount==0 else
             f'{"Premium "+str(amount)+" oy" if product=="premium" else str(amount)+" Stars"} — qabul qiluvchi @username’ini yozing.')
@@ -591,7 +589,7 @@ def fragment_command(command,text):
         return screen(f'🏷 @{username}\nFragmentdagi mavjudlik va narx tasdiqlanmagan. To‘lov olinmaydi.',
                       [[{'text':'Rasmiy username sahifasi','url':'https://fragment.com/username/'+username}],fragment_back()])
     if len(parts)!=3 or not re.fullmatch(r'[0-9]{1,6}',parts[1]):
-        return screen('Misol: /fragpremium 3 @username\n/fragstars 100 @username\nUsername narx so‘rovi uchun provayderga uzatilishi mumkin. To‘lov olinmaydi.',[fragment_back()])
+        return screen('Misol: /fragpremium 3 @username\nUsername narx so‘rovi uchun provayderga uzatilishi mumkin. To‘lov olinmaydi.',[fragment_back()])
     return fragment_quote_page('premium' if command=='/fragpremium' else 'stars',int(parts[1]),parts[2])
 
 
@@ -983,7 +981,11 @@ def handle(update,send,owner=None):
             if markup: payload['reply_markup']=markup
             send('sendMessage',payload)
             return
-        fragment_pick=re.fullmatch(r'fragselect:(premium|stars):(\d{1,6})',value)
+        if value.startswith('fragselect:stars:'):
+            text,markup=fragment_stars_page()
+            send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
+            return
+        fragment_pick=re.fullmatch(r'fragselect:(premium):(\d{1,6})',value)
         if fragment_pick:
             fragment_prompt(chat['id'],user_id,fragment_pick[1],int(fragment_pick[2]),send)
             return
@@ -1087,7 +1089,10 @@ def handle(update,send,owner=None):
         text,markup=admin_finance_page(user_id,owner,send)
         send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
         return
-    if command in ('/fragpremium','/fragstars','/fragname'):
+    if command in ('/stars','/fragstars') or msg['text'].strip()=='🌟 Stars':
+        send_menu(chat['id'],user_id,send,owner)
+        return
+    if command in ('/fragpremium','/fragname'):
         text,markup=fragment_command(command,msg['text'])
         send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
         return
@@ -1118,7 +1123,7 @@ def handle(update,send,owner=None):
         else:
             send('sendMessage',{'chat_id':chat['id'],'text':premium.TERMS})
         return
-    screens={'/trader':'trader','/earn':'earn','/fragment':'fragment','/admin':'admin','/profile':'account','/orders':'orders','/account':'account','/help':'guide','/support':'support','/premium':'premium','/stars':'stars','/gift':'gift','/nft':'nft','/smm':'smm','/channel':'channel'}
+    screens={'/trader':'trader','/earn':'earn','/fragment':'fragment','/admin':'admin','/profile':'account','/orders':'orders','/account':'account','/help':'guide','/support':'support','/premium':'premium','/gift':'gift','/nft':'nft','/smm':'smm','/channel':'channel'}
     selection='admin' if msg['text'].strip()=='🛡 Admin profil' else ('account' if msg['text'].strip()=='👤 Mening hisobim' else KEY_VIEWS.get(msg['text'].strip(),screens.get(command,'services')))
     if selection=='services':
         send_menu(chat['id'],user_id,send,owner)
