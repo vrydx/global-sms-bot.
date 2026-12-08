@@ -106,6 +106,22 @@ def page(send,index=0):
     rows.extend([nav,[{'text':'🔗 Narxlar manbasi — StarPrice','url':SOURCE}],[back()]])
     return (f'💎 Stars RESALE — {len(items)} kolleksiya\n\nTelegram bozoridagi boshlang‘ich narxlar (StarPrice ma’lumoti). Bu alohida NFTning aniq sotuv narxi emas. Sotib olishni Telegramning rasmiy Gift oynasida bajaring. Bot bu kolleksiyalar uchun to‘lov olmaydi.' if items else 'Hozir manbada yangilangan Stars narxlari tasdiqlanmadi.',{'inline_keyboard':rows})
 
+def official_preview(item,send):
+    # A genuine example from the collection, not a listing or a price quote.
+    base=re.sub(r'[^A-Za-z0-9]','',item['name'])
+    if not re.fullmatch(r'[A-Za-z0-9]{1,80}',base): return None
+    for number in (1,10):
+        try:
+            gift=send('getUniqueGift',{'name':f'{base}-{number}'})
+            if re.sub(r'[^a-z0-9]','',str(gift.get('base_name','')).lower())!=base.lower(): continue
+            name=gift.get('name','')
+            if not isinstance(name,str) or not re.fullmatch(r'[A-Za-z0-9-]{1,100}',name): continue
+            sticker=(gift.get('model') or {}).get('sticker',{}).get('file_id')
+            if sticker:
+                return sticker,name,gift.get('number',number)
+        except Exception: pass
+    return None
+
 def card(chat_id,send,slug):
     try:
         item=next((x for x in catalog() if x['slug']==slug),None)
@@ -115,12 +131,21 @@ def card(chat_id,send,slug):
         return
     text=f"💎 {item['name']}\n\n⭐ {item['price']:,}+ Stars\nTelegramdagi boshlang‘ich narx (StarPrice).\nYangilangan: {item['updated_at'][:16].replace('T',' ')} UTC.\n\nBu katalog, bot zaxirasi emas. Yakuniy narxni Telegram Gift → Collectibles oynasida tekshiring."
     rows=[[{'text':'🔎 Kolleksiya va modellar','url':ROOT+'/gifts/'+slug}],
+          [{'text':'🛒 Starsga xarid qilish yo‘riqnomasi','callback_data':'resalebuy'}],
           [{'text':'⬅️ Stars RESALE','callback_data':'resale:0'}],[back()]]
     markup={'inline_keyboard':rows}
     if item['image']:
         try:
             send('sendPhoto',{'chat_id':chat_id,'photo':item['image'],'caption':text,'reply_markup':markup})
             return
+        except Exception: pass
+    preview=official_preview(item,send)
+    if preview:
+        file_id,name,number=preview
+        try:
+            send('sendSticker',{'chat_id':chat_id,'sticker':file_id,'disable_notification':True})
+            text+='\n\nRasm: kolleksiyadagi #'+str(number)+' namuna. Bu aynan sotuvdagi NFT emas.'
+            rows.insert(0,[{'text':'🎨 Namuna NFTni Telegramda ko‘rish','url':'https://t.me/nft/'+name}])
         except Exception: pass
     send('sendMessage',{'chat_id':chat_id,'text':text,'reply_markup':markup})
 
