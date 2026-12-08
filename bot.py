@@ -314,11 +314,14 @@ def fragment_menu():
         line = '\n'.join(f'⭐ Premium {m} oy: ≈ {p:,} ⭐' for m,p in prices.items())
     except Exception:
         line = 'Narxlar sozlamasi tekshiruvda.'
+    provider_status = ('API kaliti bor — tekshiruv talab qilinadi' if fragment_key() else 'API kaliti ulanmagan')
+    nft_status = ('API kaliti bor — tekshiruv talab qilinadi' if os.getenv('NFT_PROVIDER_API_KEY','').strip() else 'API kaliti ulanmagan')
     title = ('🛍 FRAGMENT MARKET\n━━━━━━━━━━━━━━\n'
              'Premium • Stars • Gift • NFT • Username\n'
              + line + '\n\n'
-             'Premium narxlari — 2026-yil noyabrdagi ochiq ma’lumotga asoslangan taxmin; '
+             'Premium narxlari — shartli hisoblash namunasi, joriy bozor narxi emas; '
              'yakuniy narx provayderdan olinadi. Ustama va komissiya hisobga olinadi.\n'
+             'StarsAPI: '+provider_status+'\nPortals: '+nft_status+'\n\n'
              'Avtomatik provayder savdosi hali ochilmagan. To‘lov olinmaydi.')
     rows = [[{'text':f'⭐ Premium {m} oy','callback_data':f'fragselect:premium:{m}'} for m in (3,6,12)],
             [{'text':'🌟 Stars xaridi','callback_data':'fragment_stars'},{'text':'🎁 Gift','callback_data':'gift'}],
@@ -390,7 +393,7 @@ def fragment_quote_page(product, amount, recipient):
         try:
             estimate=(_FRAGMENT_REFERENCE_PREMIUM[amount] if product=='premium' else Decimal(amount)*Decimal('0.015'))*Decimal('1.02')
             quote=fragment_price(estimate)
-            title+=f'\nTaxminiy narx: {quote:,} ⭐\n2026-yil noyabrdagi namuna kursi, 2% provayder haqi va sozlangan ustama asosida. Bu joriy narx emas.'
+            title+=f'\nTaxminiy narx: {quote:,} ⭐\nShartli namuna tannarxi, 2% provayder haqi va sozlangan ustama asosida. Bu joriy narx emas.'
         except Exception:
             title+='\nTaxminiy narx hisoblanmadi.'
         return screen(title+'\n\nProvayder API kaliti ulanmagan. Username tekshirilmagan. To‘lov va yetkazish faol emas.',[fragment_back()])
