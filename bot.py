@@ -2,6 +2,9 @@
 import json
 import os
 import re
+import time
+import threading
+from collections import OrderedDict
 import secrets
 import urllib.request
 import urllib.error
@@ -133,7 +136,36 @@ def request(token, method, payload=None):
     if not result.get('ok'): raise TelegramError(f'Telegram rejected {method}')
     return result['result']
 
-def subscription_gate(chat_id,user_id,send):
+_prompts=OrderedDict()
+_prompt_lock=threading.Lock()
+
+def show_subscription(send,callback_message,payload):
+    """Reuse a subscription notice instead of sending repeated copies."""
+    chat_id=payload['chat_id']
+    with _prompt_lock:
+        if callback_message and callback_message.get('message_id'):
+            message_id=callback_message['message_id']
+            if callback_message.get('text')==payload['text'] and callback_message.get('reply_markup',{})==payload.get('reply_markup',{}):
+                _prompts[chat_id]=(time.monotonic(),payload['text'])
+            else:
+                try:
+                    send('editMessageText',{**payload,'message_id':message_id})
+                    _prompts[chat_id]=(time.monotonic(),payload['text'])
+                except TelegramError:
+                    # In particular, do not send another notice for an unchanged message.
+                    pass
+        else:
+            last=_prompts.get(chat_id)
+            if last and last[1]==payload['text'] and time.monotonic()-last[0]<20:
+                return
+            send('sendMessage',payload)
+            _prompts[chat_id]=(time.monotonic(),payload['text'])
+        if chat_id in _prompts:
+            _prompts.move_to_end(chat_id)
+        while len(_prompts)>2048:
+            _prompts.popitem(last=False)
+
+def subscription_gate(chat_id,user_id,send,callback_message=None):
     """Check configured public channels on every protected interaction."""
     raw=os.environ.get('REQUIRED_CHANNELS','').strip()
     if not raw:
@@ -146,7 +178,7 @@ def subscription_gate(chat_id,user_id,send):
         if not channel.startswith('@'):
             channel='@'+channel
         if not re.fullmatch(r'@[A-Za-z0-9_]{5,32}',channel):
-            send('sendMessage',{'chat_id':chat_id,'text':'Obuna sozlamalarida xatolik bor. Administratorga murojaat qiling.'})
+            show_subscription(send,callback_message,{'chat_id':chat_id,'text':'Obuna sozlamalarida xatolik bor. Administratorga murojaat qiling.'})
             return False
         if channel.lower() not in [x.lower() for x in channels]:
             channels.append(channel)
@@ -158,14 +190,16 @@ def subscription_gate(chat_id,user_id,send):
             if status not in ('creator','administrator','member') and not (status=='restricted' and member.get('is_member') is True):
                 missing.append(channel)
     except TelegramError:
-        send('sendMessage',{'chat_id':chat_id,'text':'Obunani tekshirib bo‘lmadi. Bot kanal administratori ekanini tekshiring va qayta urinib ko‘ring.',
+        show_subscription(send,callback_message,{'chat_id':chat_id,'text':'Obunani tekshirib bo‘lmadi. Bot kanal administratori ekanini tekshiring va qayta urinib ko‘ring.',
              'reply_markup':{'inline_keyboard':[[{'text':'🔄 Qayta tekshirish','callback_data':'check_subscription'}]]}})
         return False
     if not missing:
+        with _prompt_lock:
+            _prompts.pop(chat_id,None)
         return True
     rows=[[{'text':'📢 '+channel,'url':'https://t.me/'+channel[1:]}] for channel in missing]
     rows.append([{'text':'✅ Obuna bo‘ldim — tekshirish','callback_data':'check_subscription'}])
-    send('sendMessage',{'chat_id':chat_id,'text':'🔒 Majburiy obuna\n\nBotdan foydalanish uchun quyidagi kanallarga a’zo bo‘ling. So‘ng tekshirish tugmasini bosing.',
+    show_subscription(send,callback_message,{'chat_id':chat_id,'text':'🔒 Majburiy obuna\n\nBotdan foydalanish uchun quyidagi kanallarga a’zo bo‘ling. So‘ng tekshirish tugmasini bosing.',
          'reply_markup':{'inline_keyboard':rows}})
     return False
 
@@ -179,8 +213,12 @@ def handle(update,send,owner=None):
         if chat.get('type')!='private' or not user_id or (owner and user_id!=owner):
             return
         value=callback.get('data','')
-        if not subscription_gate(chat['id'],user_id,send): return
+        if not subscription_gate(chat['id'],user_id,send,msg): return
         if value=='check_subscription':
+            try:
+                send('editMessageText',{'chat_id':chat['id'],'message_id':msg['message_id'],'text':'✅ Obuna tasdiqlandi.'})
+            except TelegramError:
+                pass
             text,markup=main_menu(user_id)
             send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
             return
