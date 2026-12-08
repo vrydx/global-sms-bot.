@@ -92,6 +92,11 @@ DIGITAL_SERVICES = {
 }
 
 def digital_service(name):
+    if name=='stars':
+        return screen('🌟 Telegram Stars\n\nKerakli balans miqdorini tanlang. Telegramning o‘z xarid oynasi ochiladi. Narx va to‘lovni Telegram belgilaydi. Bot Starsni qayta sotmaydi va ustama olmaydi.',
+            [[{'text':f'{amount} ⭐','url':f'tg://stars_topup?balance={amount}'} for amount in pair] for pair in [(50,100),(250,500),(1000,2500)]]+
+            [[{'text':'💫 Mening Stars balansim','url':'tg://stars'}],
+             [{'text':'⬅️ Asosiy menyu','callback_data':'services'}]])
     title,desc,label,url=DIGITAL_SERVICES[name]
     return screen(title+'\n\n'+desc+'\n\nBot ichida sotuv va to‘lov faol emas. Faqat rasmiy Telegram yo‘riqnomasi yoki xizmatiga o‘tish mumkin.',
         [[{'text':label,'url':url}],
