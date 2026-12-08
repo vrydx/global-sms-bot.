@@ -45,16 +45,22 @@ SERVICES = {
 }
 
 def services_menu():
-    rows = [[{'text': name, 'callback_data': 'help:'+key}] for key,(name,url) in SERVICES.items()]
-    rows += [
-        [{'text': 'Free - demo code', 'callback_data': 'demo_otp'}],
+    rows = [
+        [{'text': 'Free demo code', 'callback_data': 'demo_otp'}],
         [{'text': 'Private SMS setup', 'callback_data': 'private_sms'}],
+        [{'text': 'Account help', 'callback_data': 'account_help'}],
     ]
-    return ('Services\n\nChoose a platform for its official account help, or generate a free simulated OTP for testing your own application. No social-media OTP sales or real verification codes are available here.', {'inline_keyboard': rows})
+    return ('Main menu\n\nChoose an option. Demo codes are for testing only; private SMS setup is not connected.', {'inline_keyboard': rows})
+
+def account_help():
+    buttons = [{'text': name, 'callback_data': 'help:'+key} for key,(name,url) in SERVICES.items()]
+    rows = [buttons[i:i+2] for i in range(0,len(buttons),2)]
+    rows.append([{'text': 'Back', 'callback_data': 'services'}])
+    return ('Account help\n\nOfficial account support for each platform.', {'inline_keyboard': rows})
 
 def platform_help(key):
     name,url = SERVICES[key]
-    return (name+' - account support\n\nUse the platform\'s official verification and recovery process with a number you control. The bot does not obtain third-party login codes.', {'inline_keyboard': [[{'text': 'Official help', 'url': url}], [{'text': 'Back to services', 'callback_data': 'services'}]]})
+    return (name+' - account support\n\nUse the platform\'s official verification and recovery process with a number you control. The bot does not obtain third-party login codes.', {'inline_keyboard': [[{'text': 'Official help', 'url': url}], [{'text': 'Back', 'callback_data': 'account_help'}]]})
 
 def private_sms_setup():
     return ('Private SMS setup\n\nFor your own application, a dedicated SMS number and an authorized provider account can support legitimate testing or business messaging. Provider setup and billing must be completed through your own provider account.\n\nStatus: not connected. No purchases or real SMS delivery are enabled. Do not share API keys or verification codes in this chat.', {'inline_keyboard': [[{'text': 'Back to services', 'callback_data': 'services'}]]})
@@ -72,8 +78,7 @@ def menu(page=0):
     if page: nav.append({'text':'< Previous','callback_data':f'page:{page-1}'})
     if page+1<pages: nav.append({'text':'Next >','callback_data':f'page:{page+1}'})
     if nav: rows.append(nav)
-    rows.append([{'text':'Services / official help','callback_data':'services'}])
-    rows.append([{'text':'Generate demo OTP','callback_data':'demo_otp'}])
+    rows.append([{'text':'Main menu','callback_data':'services'}])
     return f'Country directory | {len(ORDER)} countries and territories\nPage {page+1}/{pages}\nChoose a country or type its name.\n\n'+WARNING, {'inline_keyboard':rows}
 
 def country_view(code):
@@ -117,6 +122,7 @@ def handle(update, send, owner=None):
             send('sendMessage', {'chat_id':chat['id'], 'text':demo_otp()})
             return
         if value == 'services': text,markup=services_menu()
+        elif value == 'account_help': text,markup=account_help()
         elif value == 'private_sms': text,markup=private_sms_setup()
         elif value.startswith('help:') and value[5:] in SERVICES: text,markup=platform_help(value[5:])
         elif value.startswith('country:') and value[8:] in COUNTRIES: text,markup=country_view(value[8:])
@@ -136,11 +142,15 @@ def handle(update, send, owner=None):
         send('sendMessage', {'chat_id':chat['id'], 'text':demo_otp()})
         return
     command = text.split(maxsplit=1)[0].split('@',1)[0].lower() if text else ''
-    if command in ('/services','/start'):
+    if command in ('/services','/start','/new','/menu'):
         text,markup=services_menu()
+    elif command == '/countries':
+        text,markup=menu()
+    elif command == '/help':
+        text,markup=account_help()
     elif command == '/private':
         text,markup=private_sms_setup()
     else:
         code=match_country(text)
-        text,markup=country_view(code) if code else menu()
+        text,markup=country_view(code) if code else services_menu()
     send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
