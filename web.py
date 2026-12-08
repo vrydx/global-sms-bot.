@@ -95,6 +95,8 @@ def main():
                     {'command':'stars','description':'Telegram Stars'},
                     {'command':'gift','description':'Telegram Gift'},
                     {'command':'nft','description':'Kolleksion sovg‘alar'},
+                    {'command':'paysupport','description':'To‘lov yordami'},
+                    {'command':'terms','description':'Xarid shartlari'},
                     {'command':'id','description':'Telegram ID'},
                 ]
                 send('setMyCommands', {'commands':commands})
@@ -102,7 +104,7 @@ def main():
                 print('Bot command menu updated.', flush=True)
             except bot.TelegramError as error:
                 print('Command menu could not be updated: '+str(error), flush=True)
-            send('setWebhook',{'url':base+'/telegram','secret_token':secret,'allowed_updates':['message','callback_query']})
+            send('setWebhook',{'url':base+'/telegram','secret_token':secret,'allowed_updates':['message','callback_query','pre_checkout_query']})
             print('Webhook configured for @'+identity.get('username','bot'),flush=True)
         else:
             print('Waiting for a new TELEGRAM_BOT_TOKEN in environment.',flush=True)
