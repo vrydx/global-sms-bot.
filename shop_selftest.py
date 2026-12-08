@@ -30,8 +30,11 @@ def run():
             return {'row':record.get(p['id'])}
         if op=='reserve':
             r=record.get(p['id'])
-            ok=bool(r and r['uid']==p['uid'] and r['price']==p['amount'] and p['currency']=='XTR' and p['balance']>=r['cost'])
-            if ok: r['state']='approved'
+            pay_first=bool(r and p.get('pay_first') and p['balance']<r['cost'])
+            ok=bool(r and r['uid']==p['uid'] and r['price']==p['amount'] and p['currency']=='XTR' and (p['balance']>=r['cost'] or pay_first))
+            if ok:
+                r['state']='approved'
+                r['pay_first']=pay_first
             return {'ok':ok}
         if op=='claim':
             if p['charge'] in receipts: return {'duplicate':True}
@@ -79,11 +82,20 @@ def run():
         premium.payment({**msg,'successful_payment':{**msg['successful_payment'],'invoice_payload':gid,'telegram_payment_charge_id':'test-only-2','total_amount':165}},fake_api)
         require(record[gid]['state']=='review')
         require(sum(m=='sendGift' for m,_ in calls)==1)
+        os.environ['SHOP_PAY_FIRST']='1'
+        balance=0
+        premium.gift_invoice(42,42,'123',False,55,fake_api)
+        first=[k for k,v in record.items() if v['kind']=='gift' and v['price']==55][-1]
+        premium.precheckout({**q,'id':'test-first','invoice_payload':first,'total_amount':55},fake_api)
+        require(calls[-1][1]['ok'] is True)
+        premium.payment({**msg,'successful_payment':{**msg['successful_payment'],'invoice_payload':first,'telegram_payment_charge_id':'test-only-3','total_amount':55}},fake_api)
+        require(record[first]['state']=='refunded')
+        require(sum(m=='refundStarPayment' for m,_ in calls)==1)
         os.environ['PREMIUM_SALES_ENABLED']='0'
         count=len(record)
         premium.invoice(42,42,3,1100,fake_api)
         require(len(record)==count)
-    return 'PASS: simulated pricing, insufficient funds, pilot authorization, XTR checkout, duplicate receipt and failed Gift review'
+    return 'PASS: simulated pricing, insufficient funds, pilot authorization, XTR checkout, duplicate receipt, failed Gift review and pay-first refund'
 
 if __name__=='__main__':
     print(run())
