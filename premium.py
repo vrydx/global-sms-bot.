@@ -185,13 +185,15 @@ def payment_status(uid,send):
         balance_text='tekshirilmadi'
     active=enabled() and pilot_allowed(uid)
     if active:
-        status='Cheklangan sinov savdosi; zaxira yetarli bo‘lsa to‘lov mumkin.'
+        status=('Sinov savdosi' if os.getenv('SHOP_PILOT_ONLY','1')=='1' else 'Stars to‘lovi yoqilgan')+'; faqat yetarli haqiqiy zaxira bilan to‘lov mumkin.'
     elif enabled():
         status='Sinov savdosi faqat tasdiqlangan sinovchi uchun.'
     else:
         status='Haqiqiy to‘lovlar yopiq.'
+    if balance_text=='0 ⭐':
+        status+='\nZaxira 0: buyurtma uchun to‘lov olinmaydi.'
     return ('💳 To‘lov holati\n\n'+health+'\nBot zaxirasi: '+balance_text+'\n'+status+
-            '\n\nHaqiqiy xarid va yetkazish hali sinovdan o‘tmagan. Shaxsiy Stars balansingiz bot balansidan farq qiladi.')
+            '\n\nHaqiqiy xarid va yetkazish hali sinovdan o‘tmagan. Shaxsiy Stars balansingiz bot balansidan farq qiladi. Starsni Telegram orqali xarid qilish mumkin: https://t.me/PremiumBot')
 
 def request_order(chat_id,uid,send,months=0,gid=None,upgrade=False):
     if chat_id!=uid or not bridge_configured():
@@ -224,7 +226,7 @@ def invoice(chat_id,uid,months,price,send):
         send('sendMessage',{'chat_id':chat_id,'text':'Premium savdosi faol emas yoki narx o‘zgargan. Menyudan qayta tanlang.'})
         return
     if not funded(COSTS[months],send):
-        return send('sendMessage',{'chat_id':chat_id,'text':'Xizmat uchun botning Stars zaxirasi yetarli emas. Hisob-faktura chiqarilmadi, pul olinmadi.'})
+        return send('sendMessage',{'chat_id':chat_id,'text':'Xizmat uchun botning Stars zaxirasi yetarli emas. Hisob-faktura chiqarilmadi, pul olinmadi.','reply_markup':{'inline_keyboard':[[{'text':'📋 Bepul so‘rov qoldirish','callback_data':f'prequest:{months}'}],back()]}})
     token='premium:'+secrets.token_urlsafe(24)
     if bridge_configured():
         if bridge('create',id=token,uid=uid,months=months,price=price,cost=COSTS[months],kind='premium',gift_id=None,upgrade=0).get('ok') is not True:
@@ -305,7 +307,7 @@ def gift_invoice(chat_id,uid,gid,upgrade,price,send):
         return send('sendMessage',{'chat_id':chat_id,'text':'Sovg‘a narxi yoki mavjudligi o‘zgargan. Qayta tanlang.'})
     cost,label,_=item
     if not funded(cost,send):
-        return send('sendMessage',{'chat_id':chat_id,'text':'Sovg‘a uchun botning Stars zaxirasi yetarli emas. Pul olinmadi.'})
+        return send('sendMessage',{'chat_id':chat_id,'text':'Sovg‘a uchun botning Stars zaxirasi yetarli emas. Pul olinmadi.','reply_markup':{'inline_keyboard':[[{'text':'📋 Bepul so‘rov qoldirish','callback_data':f'grequest:{int(upgrade)}:{gid}'}],back()]}})
     token='gift:'+secrets.token_urlsafe(24)
     if bridge_configured():
         if bridge('create',id=token,uid=uid,months=0,price=price,cost=cost,kind='gift',gift_id=gid,upgrade=int(upgrade)).get('ok') is not True:
@@ -342,6 +344,7 @@ def bridge_precheckout(q,send):
         cost=item[0]
         limit=min(item[2].get('remaining_count',10**9),item[2].get('personal_remaining_count',10**9))
     balance=send('getMyStarBalance',{}).get('amount',0)
+    if not isinstance(balance,int) or balance<row['cost']: return False
     return bridge('reserve',uid=uid,id=oid,amount=q['total_amount'],currency=q['currency'],query_id=q['id'],balance=balance,gift_cost=cost,gift_limit=limit).get('ok') is True
 
 def precheckout(q,send):
