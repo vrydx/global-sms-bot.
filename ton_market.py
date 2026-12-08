@@ -92,6 +92,7 @@ def catalog(key,batch=0):
         if not match: continue
         num=match[1]
         price=sale_price(x)
+        if price is None: continue
         items.append({'address':item_addr,'name':title+' #'+num,'slug':slug+'-'+num,
                       'photo':photo_url(x),'price':price})
     items.sort(key=lambda x:(x['price'] is None,x['price'] if x['price'] is not None else Decimal(0)))
@@ -103,11 +104,11 @@ def catalog(key,batch=0):
 
 def menu():
     rows=[[{'text':'💎 '+v[0],'callback_data':'toncat:'+k+':0:0'}] for k,v in COLLECTIONS.items()]
-    rows.extend([[{'text':'🎁 Oddiy Giftlar','callback_data':'gift'}],
+    rows.extend([[{'text':'🎁 Barcha Stars Giftlar','callback_data':'gpage:0:0'}],
                  [{'text':'💎 NFTga yangilanadigan Gift','callback_data':'gpage:1:0'}],
                  [{'text':'📋 NFT ijarasi','callback_data':'tonrent'}],
                  [{'text':'⬅️ Asosiy menyu','callback_data':'services'}]])
-    return ('💎 TON NFT MARKET\n\nHaqiqiy noyob kolleksion NFTlar. Rasmlar va mavjud bozor narxlari TON API orqali olinadi. Bu katalog; NFT bizning zaxiramizda degani emas. Sotuv va ijara uchun bot pul qabul qilmaydi.',{'inline_keyboard':rows})
+    return ('💎 TON NFT MARKET\n\nSotuv narxi indekslangan TON kolleksion NFTlar. Faqat tanlangan kolleksiyalar. Stars narxi emas. NFT bizning zaxiramizda emas; xaridni rasmiy sahifada tekshiring. Bot TON NFT uchun to‘lov olmaydi.',{'inline_keyboard':rows})
 
 def rent():
     return ('📋 NFT ijarasi\n\nIjaraga berish uchun egasining ruxsati, aniq NFT va tekshirilgan ijara shartnomasi kerak. Hozir botga ijara provayderi ulanmagan. Pul yoki hamyon kalitlarini yubormang.',{'inline_keyboard':[[{'text':'⬅️ NFT katalogi','callback_data':'nft'}]]})
@@ -127,7 +128,7 @@ def card(chat_id,send,key,batch=0,page=0):
         rows=[]
         if more and batch<20: rows.append([{'text':'▶️ Keyingi qism','callback_data':f'toncat:{key}:{batch+1}:0'}])
         rows.extend([[retry],[back]])
-        send('sendMessage',{'chat_id':chat_id,'text':title+' — bu sahifada tasdiqlangan NFTlar topilmadi.',
+        send('sendMessage',{'chat_id':chat_id,'text':title+' — ushbu qismda TON narxi ko‘rsatilgan sotuv topilmadi.',
              'reply_markup':{'inline_keyboard':rows}})
         return
     page=max(0,min(page,len(items)-1))
@@ -140,8 +141,8 @@ def card(chat_id,send,key,batch=0,page=0):
         val=format(price,'f')
         if '.' in val: val=val.rstrip('0').rstrip('.')
         text='💎 '+item['name']+'\nBozor narxi: '+val+' TON (API ma’lumoti; narx o‘zgarishi mumkin).'
-    text+='\n\nBu NFT botga tegishli emas. Bot ichida to‘lov olinmaydi.'
-    rows=[[{'text':'🔎 NFT va savdo holatini ochish','url':'https://t.me/nft/'+item['slug']}],
+    text+='\n\nBu NFT botga tegishli emas. Narxni va haqiqiy sotuvni rasmiy bozorda tekshiring. Bot ichida to‘lov olinmaydi.'
+    rows=[[{'text':'🔎 Telegramda NFTni ochish','url':'https://t.me/nft/'+item['slug']}],
           [{'text':'🔗 TON blokcheynida tekshirish','url':'https://tonviewer.com/'+item['address']}]]
     nav=[]
     if page: nav.append({'text':'◀️','callback_data':f'toncat:{key}:{batch}:{page-1}'})
