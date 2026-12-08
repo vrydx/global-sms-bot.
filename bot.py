@@ -91,6 +91,7 @@ def servers():
         '🖥 Serverni tanlang\n\n⚡ Server №1 — Asosiy (shaxsiy SMS testi)\nHolati: '+status+
         '\n\n🔥 Server №2 — Zaxira\nHolati: ulanmagan\n\nDavlatlar ro‘yxati ma’lumot uchun. Narx va mavjudlik tasdiqlanmagan.',
         [[{'text':'⚡ Server №1','callback_data':'regions:0'},{'text':'🔥 Server №2','callback_data':'backup'}],
+         [{'text':'📱 Shaxsiy raqamim','callback_data':'private_sms'}],
          [{'text':'⬅️ Asosiy menyu','callback_data':'services'}]]
     )
 
@@ -120,6 +121,7 @@ def private_number(chat_id,user_id):
         text='📱 Shaxsiy raqamlar\n\nBu raqamni faqat uning sozlangan egasi ko‘ra oladi.'
     else:
         text='📱 Shaxsiy raqamlar\n\nRaqam: '+cfg[4]+'\nProvayder: Twilio\nSMS yetkazilishi test orqali tekshiriladi.'
+        rows.append([{'text':'✅ Raqam egaligini tekshirish','callback_data':'private_status'}])
         rows.append([{'text':'SMS yetkazilishini tekshirish','callback_data':'private_test'}])
     rows.append([{'text':'⬅️ Asosiy menyu','callback_data':'services'}])
     return screen(text,rows)
@@ -387,6 +389,9 @@ def handle(update,send,owner=None):
             return
         if value=='services':
             send_menu(chat['id'],user_id,send)
+            return
+        if value=='private_status':
+            sms_test.status(chat['id'],user_id,send)
             return
         if value=='private_test':
             sms_test.start(chat['id'],user_id,send)
