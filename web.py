@@ -91,6 +91,10 @@ def main():
                     {'command':'orders','description':'Buyurtmalarim'},
                     {'command':'account','description':'Mening hisobim'},
                     {'command':'help','description':'Qo‘llanma'},
+                    {'command':'premium','description':'Telegram Premium'},
+                    {'command':'stars','description':'Telegram Stars'},
+                    {'command':'gift','description':'Telegram Gift'},
+                    {'command':'nft','description':'Kolleksion sovg‘alar'},
                     {'command':'id','description':'Telegram ID'},
                 ]
                 send('setMyCommands', {'commands':commands})
