@@ -11,6 +11,7 @@ import banner
 import premium
 import shop_selftest
 import ton_market
+import stars_resale
 
 def main():
     # Isolated mocks only: this checks checkout logic without Telegram calls or spending.
@@ -76,6 +77,7 @@ def main():
             # Read-only diagnostics; do not create invoices or spend Stars at startup.
             print('Shop ledger: '+premium.store_health(),flush=True)
             print(ton_market.health(),flush=True)
+            print(stars_resale.health(),flush=True)
             # Read-only, aggregate catalog health. Never send a gift in a startup probe.
             try:
                 catalog= premium.gift_catalog(send,False)
