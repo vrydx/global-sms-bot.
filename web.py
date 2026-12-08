@@ -110,7 +110,8 @@ def main():
                     catalog=bot.yupay_catalog(bot.yupay_get('/catalog',yupay_key))
                     print('YuPay: verified '+str(len(catalog))+' brands and '+str(sum(len(entry[2]) for entry in catalog.values()))+' eligible listings',flush=True)
                 except Exception as error:
-                    print('YuPay: verification failed ('+type(error).__name__+'; HTTP '+str(getattr(error,'code','unknown'))+')',flush=True)
+                    reason=str(error) if type(error) is ValueError and str(error) in ('YUPAY_TOO_LARGE','YUPAY_INVALID_JSON','YUPAY_INVALID_OBJECT','YUPAY_BRANDS_MISSING') else type(error).__name__
+                    print('YuPay: verification failed ('+reason+'; HTTP '+str(getattr(error,'code','unknown'))+')',flush=True)
             else:
                 print('YuPay: not configured',flush=True)
             # Confirm official collectible preview metadata without sending a message
@@ -166,6 +167,7 @@ def main():
                     {'command':'donat','description':'Barcha o‘yinlar — Donat Market'},
                     {'command':'profile','description':'Mening profilim'},
                     {'command':'wallet','description':'Hamyon va xaridlar'},
+                    {'command':'deposit','description':'Admin depozitlari'},
                     {'command':'stars','description':'Rasmiy Stars olish'},
                     {'command':'orders','description':'Buyurtmalarim'},
                     {'command':'account','description':'Mening hisobim'},
