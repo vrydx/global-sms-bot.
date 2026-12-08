@@ -86,13 +86,12 @@ def main():
                     print('Topic settings could not be changed: '+str(error), flush=True)
             try:
                 commands = [
-                    {'command':'start','description':'Open main menu'},
-                    {'command':'new','description':'Open fresh menu'},
-                    {'command':'countries','description':'Country directory'},
-                    {'command':'testotp','description':'Generate demo code'},
-                    {'command':'number','description':'View your private SMS number'},
-                    {'command':'smstest','description':'Test private SMS transport'},
-                    {'command':'help','description':'Account help'},
+                    {'command':'start','description':'Asosiy menyu'},
+                    {'command':'number','description':'Shaxsiy raqamlar'},
+                    {'command':'orders','description':'Buyurtmalarim'},
+                    {'command':'account','description':'Mening hisobim'},
+                    {'command':'help','description':'Qo‘llanma'},
+                    {'command':'id','description':'Telegram ID'},
                 ]
                 send('setMyCommands', {'commands':commands})
                 send('setMyCommands', {'commands':commands,'scope':{'type':'all_private_chats'}})
