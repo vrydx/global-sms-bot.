@@ -200,31 +200,82 @@ del _finance_test,_finance_refunds
 
 
 def main_menu(user_id, owner=None):
-    status='Faol' if premium.enabled() else 'Hozircha faol emas'
-    keys = MAIN_KEYS + ([['🛡 Admin profil']] if role_for(user_id, owner) != 'user' else [])
-    return (
-        f'💎 Abdullokh × Davlatbek\n━━━━━━━━━━━━━━\n⭐ Premium · 🎁 Gift · 💎 NFT\n📈 NFT Trader · 💰 Earn GRAM · 📣 SMM\n━━━━━━━━━━━━━━\n🆔 ID: {user_id}\n💳 To‘lov: {status}\n\n👇 Xizmatni tanlang!',
-        {'keyboard': [[{'text':x} for x in row] for row in keys],
-         'resize_keyboard':True,'is_persistent':True}
-    )
+    status='Faol' if premium.enabled() else 'To‘lovlar cheklangan'
+    rows=[
+        [{'text':'🛍 Fragment Market','callback_data':'fragment','style':'primary'}],
+        [{'text':'⭐ Premium','callback_data':'premium'},{'text':'🎁 Gift','callback_data':'gift'}],
+        [{'text':'💎 NFT Market','callback_data':'nft'},{'text':'🏷 Username Market','callback_data':'fragment_names'}],
+        [{'text':'📈 NFT Trader','callback_data':'trader'},{'text':'💰 Earn GRAM','callback_data':'earn'}],
+        [{'text':'👤 Profil','callback_data':'account'},{'text':'📋 Buyurtmalar','callback_data':'orders'}],
+        [{'text':'💳 To‘lov holati','callback_data':'payment_status'},{'text':'📣 SMM','callback_data':'smm'}],
+        [{'text':'📚 Qo‘llanma','callback_data':'guide'},{'text':'☎️ Yordam','callback_data':'support'}],
+        [{'text':'📢 Rasmiy kanal','url':'https://t.me/davlatbei'}]]
+    if role_for(user_id,owner)!='user':
+        rows.append([{'text':'🛡 Admin panel','callback_data':'admin','style':'primary'}])
+    return screen('✦ Abdullokh × Davlatbek\n━━━━━━━━━━━━━━━━\n'
+                  'Telegram Digital Market\n\n'
+                  '⭐ Premium  •  🎁 Gift  •  💎 NFT\n'
+                  '🏷 Username  •  📈 Trader  •  💰 Earn\n\n'
+                  f'🆔 {user_id}\n💳 {status}\n\n'
+                  'Kerakli bo‘limni tanlang.',rows)
 
-def send_menu(chat_id,user_id,send,owner=None):
-    text,markup=main_menu(user_id,owner)
-    contact=premium.support()
-    caption=html.escape(text).replace('Abdullokh × Davlatbek','<b>Abdullokh × Davlatbek</b>',1)
-    caption+='\n\n<a href="https://t.me/davlatbei">📢 Rasmiy kanal</a>'
-    if contact:
-        caption+=' · <a href="https://t.me/'+contact[1:]+'">☎️ Administrator</a>'
-    base=(os.getenv('PUBLIC_BASE_URL') or os.getenv('RENDER_EXTERNAL_URL') or '').rstrip('/')
-    if base.startswith('https://'):
+
+_welcome_lock=threading.Lock()
+_welcome_last=OrderedDict()
+
+
+def welcome_sticker(chat_id,send):
+    # One greeting per chat per 10 minutes, using a configured sticker or real
+    # Telegram animated gift sticker. No gift is purchased or transferred.
+    with _welcome_lock:
+        now=time.monotonic()
+        if chat_id in _welcome_last and now-_welcome_last[chat_id]<600:
+            return
+        _welcome_last[chat_id]=now
+        _welcome_last.move_to_end(chat_id)
+        while len(_welcome_last)>2048: _welcome_last.popitem(last=False)
+    file_id=os.getenv('SHOP_WELCOME_STICKER_FILE_ID','').strip()
+    if not file_id:
         try:
-            send('sendPhoto',{'chat_id':chat_id,'photo':base+'/banner-abdullokh-davlatbek-v2.png','caption':caption,
-                              'parse_mode':'HTML','reply_markup':markup})
+            gifts=send('getAvailableGifts',{}).get('gifts',[])
+            stickers=[g.get('sticker',{}) for g in gifts if isinstance(g,dict)]
+            chosen=next((s for s in stickers if s.get('file_id') and (s.get('is_animated') or s.get('is_video'))),None)
+            if chosen is None: chosen=next((s for s in stickers if s.get('file_id')),None)
+            file_id=chosen.get('file_id','') if chosen else ''
+        except Exception:
+            file_id=''
+    if file_id:
+        try:
+            send('sendSticker',{'chat_id':chat_id,'sticker':file_id,'disable_notification':True,
+                                'reply_markup':{'remove_keyboard':True}})
             return
         except TelegramError:
             pass
-    send('sendMessage',{'chat_id':chat_id,'text':caption,'parse_mode':'HTML',
-                        'link_preview_options':{'is_disabled':True},'reply_markup':markup})
+    send('sendMessage',{'chat_id':chat_id,'text':'✨ Digital Market’ga xush kelibsiz!',
+                        'reply_markup':{'remove_keyboard':True},'disable_notification':True})
+
+
+def send_menu(chat_id,user_id,send,owner=None,previous=None,greet=False):
+    if greet:
+        welcome_sticker(chat_id,send)
+    text,markup=main_menu(user_id,owner)
+    caption=html.escape(text).replace('Abdullokh × Davlatbek','<b>Abdullokh × Davlatbek</b>',1).replace('Telegram Digital Market','<i>Telegram Digital Market</i>',1)
+    payload={'chat_id':chat_id,'text':caption,'parse_mode':'HTML','link_preview_options':{'is_disabled':True},'reply_markup':markup}
+    if previous and previous.get('text') and previous.get('message_id'):
+        try:
+            send('editMessageText',{**payload,'message_id':previous['message_id']})
+            return
+        except TelegramError:
+            pass
+    try:
+        send('sendMessage',payload)
+    except TelegramError:
+        # Compatibility with clients/API versions that do not support styles.
+        for row in markup['inline_keyboard']:
+            for button in row:
+                button.pop('style',None)
+        send('sendMessage',payload)
+
 
 SMM_SECTIONS={
     'content':('📝 Kontent va matn','Post matnlari, kontent reja va brend ovozi bo‘yicha xizmatlar.'),
@@ -542,7 +593,7 @@ def fragment_names_page(mode='sale',query=''):
         for username,price in items[:8]:
             total=_username_quote(price,markup)
             lines.append(f'@{username}\n'+('Bozor narxi' if mode=='sale' else 'Auksiondagi ko‘rsatilgan narx')+f': {price} GRAM\nUstama bilan: {total} GRAM')
-            rows.append([{'text':f'@{username} · {total} GRAM','url':'https://fragment.com/username/'+username},
+            rows.append([{'text':f'@{username} · {total} GRAM','callback_data':'namecard:'+mode+':'+username},
                          {'text':'Telegram','url':'https://t.me/'+username}])
         if not items: lines.append('Hozir tasdiqlangan listing topilmadi. Rasmiy sahifadan tekshiring.')
         lines.append('Bu 120 soniyagacha keshdagi narx hisobi. Tarmoq haqi alohida. Auksion yakuniy narxi o‘zgaradi. Bot to‘lov olmaydi; xarid Fragment’da bajariladi.')
@@ -555,6 +606,36 @@ def fragment_names_page(mode='sale',query=''):
                  [{'text':'🌐 Rasmiy Fragment','url':'https://fragment.com/?filter='+mode}],fragment_back()])
     lines.append('Aniq nomni tekshirish: /fragname @username')
     return screen('\n\n'.join(lines),rows)
+
+
+def username_card(mode,username):
+    back=[[{'text':'⬅️ Username Market','callback_data':'fragment_names'}]]
+    if mode not in ('sale','auction') or not re.fullmatch(r'[a-z0-9_]{4,32}',username):
+        return screen('Username noto‘g‘ri.',back)
+    url='https://fragment.com/username/'+username
+    rows=[[{'text':'🌐 Fragment’da xarid / auksion','url':url,'style':'primary'}],
+          [{'text':'👤 Telegram profil','url':'https://t.me/'+username}]]
+    title='🏷 @'+username+'\n━━━━━━━━━━━━━━━━'
+    try:
+        items=_fragment_names_live(mode)
+        price=next((p for u,p in items if u==username),None)
+        if price is None:
+            items=_fragment_names_live(mode,username)
+            price=next((p for u,p in items if u==username),None)
+        if price is None:
+            raise ValueError('Listing not confirmed')
+        markup=premium.markup_percent()
+        total=_username_quote(price,markup)
+        title+=f'\nBozor narxi: {price} GRAM\nUstama: {markup}%\nHisoblangan narx: {total} GRAM\n'
+        contact=premium.support()
+        if mode=='sale' and contact:
+            draft=f'Assalomu alaykum. Fragment username @{username} uchun xarid so‘rovi. Hisoblangan narx: {total} GRAM. Yakuniy narx va yetkazish shartlarini tasdiqlang.'
+            rows.insert(0,[{'text':'🛒 Xarid so‘rovi (bepul)','url':'https://t.me/'+contact[1:]+'?text='+urllib.parse.quote(draft,safe=''),'style':'success'}])
+        title+='\nNarx va mavjudlik o‘zgarishi mumkin. Tarmoq haqi alohida.'
+    except Exception:
+        title+='\nNarx yoki sotuv holati tasdiqlanmadi.'
+    title+='\n\nBot hozir pul olmaydi. Fragment havolasi orqali mustaqil xarid qilinadi; bu botning ustamali avtomatik savdosi emas.'
+    return screen(title,rows+back)
 
 
 # Synthetic fixture checks parser and markup, without a network request.
@@ -679,7 +760,7 @@ def fragment_command(command,text):
         username=fragment_valid_username(parts[1]) if len(parts)==2 else None
         if not username:
             return fragment_names_page()
-        return fragment_names_page('sale',username)
+        return username_card('sale',username.lower())
     if len(parts)!=3 or not re.fullmatch(r'[0-9]{1,6}',parts[1]):
         return screen('Misol: /fragpremium 3 @username\nUsername narx so‘rovi uchun provayderga uzatilishi mumkin. To‘lov olinmaydi.',[fragment_back()])
     return fragment_quote_page('premium' if command=='/fragpremium' else 'stars',int(parts[1]),parts[2])
@@ -867,6 +948,8 @@ def view(name,chat_id,user_id,owner=None,identity=None):
     if name in ('fragment_stars','stars'): return fragment_stars_page()
     if name=='fragment_names': return fragment_names_page()
     if name=='fragment_auctions': return fragment_names_page('auction')
+    name_card=re.fullmatch(r'namecard:(sale|auction):([a-z0-9_]{4,32})',name)
+    if name_card: return username_card(name_card[1],name_card[2])
     if name=='fragment_other': return fragment_other_page()
     if name=='admin': return profile_page(user_id,owner,admin_only=True,identity=identity)
     if name in ('nft','gift'): return nft_page()
@@ -1155,7 +1238,7 @@ def handle(update,send,owner=None):
             premium.invoice(chat['id'],user_id,int(match[1]),int(match[2]),send)
             return
         if value in ('services','servers','backup','private_sms','private_status','private_test','demo_otp') or value.startswith(('regions:','region:')):
-            send_menu(chat['id'],user_id,send,owner)
+            send_menu(chat['id'],user_id,send,owner,previous=msg)
             return
         text,markup=view(value,chat['id'],user_id,owner,callback.get('from'))
         if 'inline_keyboard' in markup and msg.get('message_id'):
@@ -1219,7 +1302,7 @@ def handle(update,send,owner=None):
     screens={'/usernames':'fragment_names','/trader':'trader','/earn':'earn','/fragment':'fragment','/admin':'admin','/profile':'account','/orders':'orders','/account':'account','/help':'guide','/support':'support','/premium':'premium','/gift':'gift','/nft':'nft','/smm':'smm','/channel':'channel'}
     selection='admin' if msg['text'].strip()=='🛡 Admin profil' else ('account' if msg['text'].strip()=='👤 Mening hisobim' else KEY_VIEWS.get(msg['text'].strip(),screens.get(command,'services')))
     if selection=='services':
-        send_menu(chat['id'],user_id,send,owner)
+        send_menu(chat['id'],user_id,send,owner,greet=command=='/start')
         return
     if selection=='billing':
         text,markup=premium.payment_status(user_id,send),{'inline_keyboard':[[{'text':'💎 NFT va kolleksion sovg‘alar','callback_data':'nft'}],[{'text':'⬅️ Asosiy menyu','callback_data':'services'}]]}
