@@ -10,6 +10,7 @@ import urllib.request
 import urllib.error
 import premium
 import business_shop
+import ton_market
 
 def screen(text, rows=None):
     return text, {'inline_keyboard': rows or [[{'text':'⬅️ Asosiy menyu','callback_data':'services'}]]}
@@ -90,10 +91,10 @@ def digital_service(name):
          [{'text':'⬅️ Asosiy menyu','callback_data':'services'}]])
 
 def nft_page():
-    return screen('💎 NFT va kolleksion sovg‘alar\n\nTelegram Business ulash shart emas. Mavjud Gift va uni yangilash xarajatini Stars orqali xarid qilishingiz mumkin. Sovg‘a yuborilgach, uni Telegram profilingizda kolleksion sovg‘aga aylantirasiz. Tayyor noyob NFTni qayta sotish faol emas.',
-        [[{'text':'💎 NFTga yangilanadigan Gift katalogi','callback_data':'gpage:1:0'}],
-         [{'text':'🎁 Oddiy Gift xarid qilish','callback_data':'gift'}],
-         [{'text':'📦 Profilimdagi NFTlar','callback_data':'my_public_gifts'}],
+    return screen('🎁 Gift va NFT market\n\nTelegramdagi barcha mavjud Giftlar Stars narxida. NFTga yangilanadigan Giftlar alohida. Noyob tayyor NFTlar TON bozoridan olinadi; ularning narxi TONda, xarid rasmiy sahifada tekshiriladi.',
+        [[{'text':'🎁 Barcha Stars Giftlar','callback_data':'gpage:0:0'}],
+         [{'text':'💎 NFTga yangilanadigan Giftlar','callback_data':'gpage:1:0'}],
+         [{'text':'💎 Sotuvdagi TON NFTlar','callback_data':'tonmarket'}],
          [{'text':'💳 To‘lov holati','callback_data':'payment_status'}],
          [{'text':'⬅️ Asosiy menyu','callback_data':'services'}]])
 
@@ -163,7 +164,9 @@ def public_collectibles(user_id,send):
     return screen('\n\n'.join(text),rows)
 
 def view(name,chat_id,user_id):
-    if name=='nft': return nft_page()
+    if name in ('nft','gift'): return nft_page()
+    if name=='tonmarket': return ton_market.menu()
+    if name=='tonrent': return ton_market.rent()
     if name=='smm': return smm_page()
     if name.startswith('smm:') and name[4:] in SMM_SECTIONS: return smm_detail(name[4:])
     if name=='channel': return screen('📢 Davlatbei | Rasmiy kanal\n\nYangiliklar va e’lonlar.',[[{'text':'Kanalni ochish','url':'https://t.me/davlatbei'}],[{'text':'⬅️ Asosiy menyu','callback_data':'services'}]])
@@ -381,7 +384,11 @@ def handle(update,send,owner=None):
             return
         gm=re.fullmatch(r'gplan:([01]):(\d{1,24})',value)
         gp=re.fullmatch(r'gpage:([01]):(\d{1,4})',value)
-        if gp or value=='gift':
+        tm=re.fullmatch(r'toncat:(cat|pepe|bear|watch):(\\d{1,2}):(\\d{1,3})',value)
+        if tm:
+            ton_market.card(chat['id'],send,tm[1],int(tm[2]),int(tm[3]))
+            return
+        if gp:
             send_gift_card(chat['id'],send,bool(gp and gp[1]=='1'),int(gp[2]) if gp else 0,msg)
             return
         if gm:
@@ -451,8 +458,7 @@ def handle(update,send,owner=None):
     if selection=='billing':
         text,markup=premium.payment_status(user_id,send),{'inline_keyboard':[[{'text':'💎 NFT va kolleksion sovg‘alar','callback_data':'nft'}],[{'text':'⬅️ Asosiy menyu','callback_data':'services'}]]}
     elif selection=='gift':
-        send_gift_card(chat['id'],send)
-        return
+        text,markup=nft_page()
     else:
         text,markup=view(selection,chat['id'],user_id)
     send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
