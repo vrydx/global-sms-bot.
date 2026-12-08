@@ -61,6 +61,26 @@ def main():
             if urlparse(base).scheme!='https' or not urlparse(base).netloc:
                 raise SystemExit('Set PUBLIC_BASE_URL to your HTTPS service URL.')
             identity=send('getMe')
+            # Keep chat history intact; disable the private-chat topic interface.
+            if identity.get('has_topics_enabled'):
+                try:
+                    send('setMySettings', {'has_topics_enabled': False})
+                    print('Private-chat topic mode disabled.', flush=True)
+                except bot.TelegramError as error:
+                    print('Topic settings could not be changed: '+str(error), flush=True)
+            try:
+                commands = [
+                    {'command':'start','description':'Open main menu'},
+                    {'command':'new','description':'Open fresh menu'},
+                    {'command':'countries','description':'Country directory'},
+                    {'command':'testotp','description':'Generate demo code'},
+                    {'command':'help','description':'Account help'},
+                ]
+                send('setMyCommands', {'commands':commands})
+                send('setMyCommands', {'commands':commands,'scope':{'type':'all_private_chats'}})
+                print('Bot command menu updated.', flush=True)
+            except bot.TelegramError as error:
+                print('Command menu could not be updated: '+str(error), flush=True)
             send('setWebhook',{'url':base+'/telegram','secret_token':secret,'allowed_updates':['message','callback_query']})
             print('Webhook configured for @'+identity.get('username','bot'),flush=True)
         else:
