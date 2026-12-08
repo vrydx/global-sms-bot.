@@ -615,7 +615,7 @@ def fragment_stars_page():
                   [[{'text':str(n)+' ⭐','callback_data':'fragselect:stars:'+str(n)} for n in (50,100,250)],
                    [{'text':str(n)+' ⭐','callback_data':'fragselect:stars:'+str(n)} for n in (500,1000,2500)],
                    [{'text':'🔢 Boshqa miqdor','callback_data':'fragselect:stars:0'}],
-                   [{'text':'🌟 Rasmiy PremiumBot','url':'https://t.me/PremiumBot'}],
+                   [{'text':'🌟 Rasmiy PremiumBot','url':'https://t.me/PremiumBot'},{'text':'YuPay Telegram','callback_data':'tgproducts:0'}],
                    [{'text':'💳 Hamyon va xaridlar','callback_data':'customer_wallet'}],fragment_back()])
 
 
@@ -651,6 +651,7 @@ def customer_wallet_page(uid):
     return screen('\n\n'.join(lines),[
         [{'text':'💳 Mahsulot uchun to‘lov','callback_data':'fragment_checkout'}],
         [{'text':'🌟 Stars olish','callback_data':'fragment_stars'},{'text':'📋 Buyurtmalar','callback_data':'orders'}],
+        [{'text':'💎 Tonkeeper','callback_data':'tonwallet'},{'text':'🪙 Tokenlar','callback_data':'tontokens'}],
         [{'text':'🔗 Telegram Business','callback_data':'customer_business'}],
         [{'text':'⬅️ Profil','callback_data':'account'}]])
 
@@ -1240,20 +1241,129 @@ def yupay_catalog(data):
     return catalog
 
 
+# Explicit game allowlist: the provider category is delivery type, not genre.
+# Prefixes admit regional variants of the same title, not arbitrary retailers.
+_GAME_PREFIXES=('pubg-mobile','pubg','mobile-legends','mlbb','free-fire','garena-free-fire',
+                'roblox','standoff-2','brawl-stars','clash-of-clans','clash-royale',
+                'call-of-duty-mobile','cod-mobile','genshin-impact','honkai-star-rail',
+                'valorant','league-of-legends','wild-rift','fortnite','efootball',
+                'fc-mobile','fifa-mobile','arena-of-valor','honor-of-kings',
+                'blood-strike','delta-force','wuthering-waves','zenless-zone-zero',
+                'identity-v','afk-journey','diablo-immortal','pokemon-go',
+                'world-of-tanks','war-thunder','minecraft','hay-day','8-ball-pool',
+                'lords-mobile','rise-of-kingdoms','state-of-survival','whiteout-survival',
+                'lifeafter','undawn','asphalt','farlight-84','among-us','tft','teamfight-tactics')
+def game_brand(slug):
+    return isinstance(slug,str) and any(slug==prefix or slug.startswith(prefix+'-') for prefix in _GAME_PREFIXES)
+
+
+def game_catalog(data):
+    return {token:entry for token,entry in yupay_catalog(data).items() if game_brand(entry[1])}
+
+
+def game_rank(entry):
+    label,slug,_=entry[1]
+    priorities=('pubg-mobile','pubg','mobile-legends','mlbb','free-fire','garena-free-fire')
+    rank=next((i for i,x in enumerate(priorities) if slug==x or slug.startswith(x+'-')),len(priorities))
+    return (rank,label.casefold(),slug)
+
+
+def yupay_player_check(slug,player_id,server_id=None):
+    # Documented validation method only. Never creates a paid order.
+    if not game_brand(slug) or not re.fullmatch(r'[a-z0-9][a-z0-9-]{1,63}',slug):
+        raise ValueError('Game not allowed')
+    if not isinstance(player_id,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}',player_id):
+        raise ValueError('Player ID invalid')
+    if server_id is not None and (not isinstance(server_id,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}',server_id)):
+        raise ValueError('Server ID invalid')
+    key=yupay_key()
+    if not key: raise ValueError('YuPay unavailable')
+    payload={'brand':slug,'player_id':player_id}
+    if server_id is not None: payload['server_id']=server_id
+    req=urllib.request.Request(_YUPAY_ROOT+'/validate/player',data=json.dumps(payload).encode(),
+        headers={'Authorization':'Bearer '+key,'Accept':'application/json','Content-Type':'application/json'},
+        method='POST')
+    with urllib.request.build_opener(_PortalsNoRedirect()).open(req,timeout=8) as response:
+        raw=response.read(65537)
+    if len(raw)>65536: raise ValueError('Response too large')
+    data=json.loads(raw)
+    if not isinstance(data,dict) or data.get('status') not in ('valid','invalid','error','unsupported'):
+        raise ValueError('Invalid player-check response')
+    return data
+
+
+_game_check_lock=threading.Lock()
+_game_check_pending={}
+_game_check_last={}
+
+def game_check_prompt(chat_id,uid,token,send):
+    try:
+        label,slug,_=game_catalog(yupay_get('/catalog',yupay_key()))[token]
+    except Exception:
+        send('sendMessage',{'chat_id':chat_id,'text':'O‘yin katalogda tasdiqlanmadi.'})
+        return
+    info='Player ID yozing. Server kerak bo‘lsa, bo‘sh joy bilan Server ID ham yozing.'
+    message=send('sendMessage',{'chat_id':chat_id,'text':label+' — '+info+
+        '\nID YuPay orqali tekshiriladi. Bu bepul so‘rov, xarid emas. Login paroli yubormang.',
+        'reply_markup':{'force_reply':True,'selective':True,'input_field_placeholder':'Player ID [Server ID]'}})
+    mid=message.get('message_id') if isinstance(message,dict) else None
+    if type(mid) is int:
+        with _game_check_lock:
+            if len(_game_check_pending)>=512: _game_check_pending.clear()
+            _game_check_pending[uid]=(time.monotonic()+300,mid,slug,label,token)
+
+
+def game_check_reply(uid,msg):
+    with _game_check_lock:
+        pending=_game_check_pending.get(uid)
+        if not pending: return None
+        expiry,mid,slug,label,token=pending
+        if expiry<time.monotonic():
+            _game_check_pending.pop(uid,None)
+            return None
+        if (msg.get('reply_to_message') or {}).get('message_id')!=mid: return None
+        _game_check_pending.pop(uid,None)
+        now=time.monotonic()
+        if now-_game_check_last.get(uid,-100)<5:
+            return screen('ID tekshiruvini juda tez takrorlamang.',[[{'text':'⬅️ O‘yin','callback_data':'donatbrand:'+token+':0'}]])
+        if len(_game_check_last)>=1024: _game_check_last.clear()
+        _game_check_last[uid]=now
+    back=[[{'text':'⬅️ O‘yin paketlari','callback_data':'donatbrand:'+token+':0'}]]
+    parts=msg['text'].strip().split()
+    if len(parts) not in (1,2) or any(not re.fullmatch(r'[A-Za-z0-9_-]{1,64}',part) for part in parts):
+        return screen('Player ID yoki Server ID noto‘g‘ri.',back)
+    try:
+        data=yupay_player_check(slug,parts[0],parts[1] if len(parts)==2 else None)
+        status=data['status']
+        if status=='valid':
+            name=data.get('name')
+            text='✅ O‘yinchi ID tasdiqlandi.'
+            if isinstance(name,str) and name.strip(): text+='\nNickname: '+' '.join(name.split())[:100]
+        elif status=='invalid': text='❌ ID yoki o‘yin hududi mos emas. ID va serverni tekshiring.'
+        elif status=='unsupported': text='Ushbu o‘yin uchun avtomatik ID tekshiruvi mavjud emas.'
+        else: text='Provayder IDni tekshira olmadi.'
+    except Exception:
+        text='ID tekshiruvi vaqtincha ishlamadi.'
+    return screen(label+'\n'+text+'\nTo‘lov olinmadi.',back)
+
+
 def yupay_pubg_items(data):
     return [(sid,name,cost) for _,slug,items in yupay_catalog(data).values() if slug=='pubg-mobile' for sid,name,cost,kind,_ in items if kind=='fixed']
 
 
 def donat_page(brand_token=None,page=0,sid=None,telegram_only=False):
     back=[[{'text':'⬅️ Asosiy menyu','callback_data':'services'}]]
-    title=['🎮 DONAT MARKET','━━━━━━━━━━━━━━━━']
+    title=['🌟 TELEGRAM MAHSULOTLARI' if telegram_only else '🎮 GAME DONAT','━━━━━━━━━━━━━━━━']
     rows=[]
     key=yupay_key()
     if not key:
         title.append('YuPay API kaliti ulanmagan.')
     else:
         try:
-            catalog=yupay_catalog(yupay_get('/catalog',key))
+            raw_catalog=yupay_get('/catalog',key)
+            catalog=({token:entry for token,entry in yupay_catalog(raw_catalog).items() if entry[1].startswith('telegram')} if telegram_only else game_catalog(raw_catalog))
+            brand_prefix='tgbrand' if telegram_only else 'donatbrand'
+            sku_prefix='tgsku' if telegram_only else 'ucsku'
             markup=premium.markup_percent()
             if markup is None: raise ValueError('Markup unavailable')
             fx,fx_date=usd_uzs_rate()
@@ -1271,7 +1381,9 @@ def donat_page(brand_token=None,page=0,sid=None,telegram_only=False):
                     if contact:
                         draft=f'Assalomu alaykum. {label} — {name} uchun bepul donat so‘rovi. Yakuniy narx va yetkazish imkoniyatini tasdiqlang.'
                         rows.append([{'text':'📋 Bepul xarid so‘rovi','url':'https://t.me/'+contact[1:]+'?text='+urllib.parse.quote(draft,safe='')}])
-                    rows.append([{'text':'⬅️ Paketlar','callback_data':'donatbrand:'+token+':0'}])
+                    if not telegram_only:
+                        rows.append([{'text':'🔍 Player ID tekshirish','callback_data':'gamecheck:'+token}])
+                    rows.append([{'text':'⬅️ Paketlar','callback_data':brand_prefix+':'+token+':0'}])
             elif brand_token:
                 brand=catalog.get(brand_token)
                 if brand is None: title.append('O‘yin endi katalogda tasdiqlanmadi.')
@@ -1280,22 +1392,23 @@ def donat_page(brand_token=None,page=0,sid=None,telegram_only=False):
                     pages=max(1,(len(items)+7)//8)
                     page=max(0,min(page,pages-1))
                     title.append(f'{label} • {len(items)} paket')
+                    if not telegram_only: rows.append([{'text':'🔍 Player ID tekshirish','callback_data':'gamecheck:'+brand_token}])
                     for item_id,name,cost,kind,detail in items[page*8:page*8+8]:
                         quote=fragment_price(cost)
                         display=uzs_display(usd_sale_quote(cost,markup),fx) if fx else str(quote)+' ⭐'
-                        rows.append([{'text':f'{name[:30]} • {display}'+(' dan' if kind!='fixed' else ''),'callback_data':'ucsku:'+item_id}])
+                        rows.append([{'text':f'{name[:30]} • {display}'+(' dan' if kind!='fixed' else ''),'callback_data':sku_prefix+':'+item_id}])
                     nav=[]
-                    if page: nav.append({'text':'◀️','callback_data':f'donatbrand:{brand_token}:{page-1}'})
+                    if page: nav.append({'text':'◀️','callback_data':f'{brand_prefix}:{brand_token}:{page-1}'})
                     nav.append({'text':f'{page+1}/{pages}','callback_data':'noop'})
-                    if page+1<pages: nav.append({'text':'▶️','callback_data':f'donatbrand:{brand_token}:{page+1}'})
+                    if page+1<pages: nav.append({'text':'▶️','callback_data':f'{brand_prefix}:{brand_token}:{page+1}'})
                     rows.append(nav)
             else:
-                games=sorted((entry for entry in catalog.items() if not telegram_only or 'telegram' in (entry[1][0]+' '+entry[1][1]).casefold()),key=lambda entry:entry[1][0].casefold())
+                games=sorted(catalog.items(),key=(lambda entry:entry[1][0].casefold()) if telegram_only else game_rank)
                 pages=max(1,(len(games)+7)//8)
                 page=max(0,min(page,pages-1))
-                title.append(f'Mavjud o‘yin va xizmatlar: {len(games)}. O‘yinni tanlang.')
+                title.append(f'Mavjud {"Telegram xizmatlari" if telegram_only else "o‘yin brendlari"}: {len(games)}. Tanlang.')
                 for token,(label,slug,items) in games[page*8:page*8+8]:
-                    rows.append([{'text':f'🎮 {label[:45]} • {len(items)} paket','callback_data':f'donatbrand:{token}:0'}])
+                    rows.append([{'text':f'🎮 {label[:45]} • {len(items)} paket','callback_data':f'{brand_prefix}:{token}:0'}])
                 nav=[]
                 prefix='tgproducts' if telegram_only else 'donat'
                 if page: nav.append({'text':'◀️','callback_data':f'{prefix}:{page-1}'})
@@ -1307,8 +1420,7 @@ def donat_page(brand_token=None,page=0,sid=None,telegram_only=False):
         except Exception:
             title.append('YuPay katalogi tasdiqlanmadi. Soxta paket yoki narx ko‘rsatilmaydi.')
     title.append('Avtomatik donat va to‘lov hali faol emas. Real buyurtma uchun provayder depoziti va yetkazish sinovi kerak.')
-    rows.append([{'text':'🌟 YuPay Telegram mahsulotlari','callback_data':'tgproducts:0'}])
-    rows.append([{'text':'🎮 Barcha o‘yinlar / yangilash','callback_data':'pubg_uc'}])
+    rows.append([{'text':'🔄 Yangilash','callback_data':'tgproducts:0' if telegram_only else 'pubg_uc'}])
     return screen('\n\n'.join(title),rows+back)
 
 
@@ -1349,6 +1461,8 @@ def provider_deposits_page(uid,owner):
 def view(name,chat_id,user_id,owner=None,identity=None):
     if name=='provider_deposits': return provider_deposits_page(user_id,owner)
     if name=='customer_wallet': return customer_wallet_page(user_id)
+    if name=='tonwallet': return ton_market.wallet_page()
+    if name=='tontokens': return ton_market.tokens_page()
     if name=='pubg_uc' or name.startswith('ucpack:'): return donat_page()
     tg_match=re.fullmatch(r'tgproducts:(\d{1,5})',name)
     if tg_match: return donat_page(page=int(tg_match[1]),telegram_only=True)
@@ -1356,8 +1470,12 @@ def view(name,chat_id,user_id,owner=None,identity=None):
     if donat_match: return donat_page(page=int(donat_match[1]))
     brand_match=re.fullmatch(r'donatbrand:([a-f0-9]{16}):(\d{1,5})',name)
     if brand_match: return donat_page(brand_token=brand_match[1],page=int(brand_match[2]))
+    tg_brand=re.fullmatch(r'tgbrand:([a-f0-9]{16}):(\d{1,5})',name)
+    if tg_brand: return donat_page(brand_token=tg_brand[1],page=int(tg_brand[2]),telegram_only=True)
     uc_match=re.fullmatch(r'ucsku:([A-Fa-f0-9-]{36})',name)
     if uc_match: return donat_page(sid=uc_match[1])
+    tg_sku=re.fullmatch(r'tgsku:([A-Fa-f0-9-]{36})',name)
+    if tg_sku: return donat_page(sid=tg_sku[1],telegram_only=True)
     if name=='trader': return trader_menu(user_id,owner)
     if name=='trader_market': return trader_market()
     if name in ('trader_wallet','trader_inventory'): return trader_private(name,user_id,owner)
@@ -1645,6 +1763,10 @@ def handle(update,send,owner=None):
                     pass
             send('sendMessage',payload)
             return
+        game_check=re.fullmatch(r'gamecheck:([a-f0-9]{16})',value)
+        if game_check:
+            game_check_prompt(chat['id'],user_id,game_check[1],send)
+            return
         req=re.fullmatch(r'prequest:(3|6|12)',value)
         if req:
             premium.request_order(chat['id'],user_id,send,months=int(req[1]))
@@ -1704,6 +1826,12 @@ def handle(update,send,owner=None):
         send('sendMessage',{'chat_id':chat['id'],'text':f'🆔 Sizning Telegram ID: {user_id}'})
         return
     if command not in ('/paysupport','/terms') and not subscription_gate(chat['id'],user_id,send,owner=owner): return
+    if command in ('/tonwallet','/tokens'):
+        parts=msg['text'].strip().split(maxsplit=1)
+        address=parts[1] if len(parts)==2 else ''
+        text,markup=(ton_market.wallet_page(address) if command=='/tonwallet' else ton_market.tokens_page(address))
+        send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
+        return
     if command=='/pay':
         text,markup=fragment_checkout_page(user_id,send)
         send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
@@ -1721,6 +1849,11 @@ def handle(update,send,owner=None):
         send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
         return
     if not command.startswith('/'):
+        checked=game_check_reply(user_id,msg)
+        if checked is not None:
+            text,markup=checked
+            send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
+            return
         quoted=fragment_reply(user_id,msg)
         if quoted is not None:
             text,markup=quoted
