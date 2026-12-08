@@ -60,7 +60,8 @@ def profile_page(user_id, owner=None, admin_only=False, identity=None):
             [{'text':'💎 Ochiq NFTlarim','callback_data':'my_public_gifts'}]]
     if admin_only:
         text += '\n\nBusiness ulanishi shart emas. Hozirgi vakolat: holatni ko‘rish; pul yoki NFT o‘tkazilmaydi.'
-        rows.insert(0,[{'text':'💳 Savdo holati','callback_data':'admin_health'}])
+        rows.insert(0,[{'text':'💰 Bot balansi va foyda','callback_data':'admin_finance'}])
+        rows.insert(1,[{'text':'💳 Savdo holati','callback_data':'admin_health'}])
         rows.append([{'text':'🔗 Business (ixtiyoriy)','callback_data':'business_status'}])
         rows.append([{'text':'💎 Business NFTlarim','callback_data':'admin_collectibles'}])
         rows.append([{'text':'👤 Shaxsiy profil','callback_data':'account'}])
@@ -72,6 +73,128 @@ def profile_page(user_id, owner=None, admin_only=False, identity=None):
             rows.append([{'text':'🛡 Admin profil','callback_data':'admin'}])
     rows.append([{'text':'⬅️ Asosiy menyu','callback_data':'services'}])
     return screen(text, rows)
+
+
+def finance_amount(tx):
+    whole, nano = tx.get('amount'), tx.get('nanostar_amount', 0)
+    if type(whole) is not int or type(nano) is not int or not 0 <= nano < 10**9:
+        raise ValueError('Invalid Star transaction amount')
+    return abs(Decimal(whole)) + Decimal(nano)/Decimal(10**9)
+
+
+def finance_summary(transactions):
+    if not isinstance(transactions,list) or len(transactions)>100:
+        raise ValueError('Invalid Star history')
+    totals = dict(invoices=Decimal(0), refunds=Decimal(0), delivery=Decimal(0),
+                  other_out=Decimal(0), other_in=Decimal(0))
+    refunded_ids=set()
+    payments=[]
+    seen=set()
+    for tx in transactions:
+        if not isinstance(tx,dict) or not isinstance(tx.get('id'),str):
+            raise ValueError('Invalid Star transaction')
+        incoming=isinstance(tx.get('source'),dict)
+        outgoing=isinstance(tx.get('receiver'),dict)
+        if incoming==outgoing:
+            raise ValueError('Unknown Star transaction direction')
+        direction='in' if incoming else 'out'
+        unique=(tx['id'],direction)
+        if unique in seen:
+            raise ValueError('Duplicate Star transaction')
+        seen.add(unique)
+        amount=finance_amount(tx)
+        party=tx['source'] if incoming else tx['receiver']
+        kind=party.get('transaction_type') if party.get('type')=='user' else None
+        if incoming and kind=='invoice_payment':
+            totals['invoices']+=amount
+            payments.append((tx,party))
+        elif outgoing and kind=='invoice_payment':
+            totals['refunds']+=amount
+            refunded_ids.add(tx['id'])
+        elif outgoing and kind in ('gift_purchase','premium_purchase'):
+            totals['delivery']+=amount
+        else:
+            totals['other_in' if incoming else 'other_out']+=amount
+            # A refund can reuse the original transaction ID, irrespective
+            # of whether its receiver includes the original transaction type.
+            if outgoing:
+                refunded_ids.add(tx['id'])
+    return totals,payments,refunded_ids
+
+
+def finance_text_amount(value):
+    return format(value.quantize(Decimal('0.000000001')),'f').rstrip('0').rstrip('.') if value else '0'
+
+
+def admin_finance_page(uid,owner,send):
+    if role_for(uid,owner)=='user':
+        return screen('🔒 Moliyaviy hisobot faqat tasdiqlangan admin uchun.')
+    rows=[[{'text':'🔄 Hisobotni yangilash','callback_data':'admin_finance'}],
+          [{'text':'⬅️ Admin profil','callback_data':'admin'}]]
+    try:
+        balance=send('getMyStarBalance',{})
+        if not isinstance(balance,dict): raise ValueError('Balance unavailable')
+        whole=balance.get('amount')
+        if type(whole) is not int or whole<0: raise ValueError('Balance unavailable')
+        real_balance=finance_amount(balance)
+        data=send('getStarTransactions',{'offset':0,'limit':100})
+        if not isinstance(data,dict): raise ValueError('History unavailable')
+        transactions=data.get('transactions')
+        totals,payments,refund_ids=finance_summary(transactions)
+    except Exception:
+        return screen('💰 Bot moliyasi\nTelegram balans yoki tranzaksiya tarixini tasdiqlay olmadi. Soxta balans ko‘rsatilmaydi.',rows)
+    fmt=finance_text_amount
+    text=('💰 BOT MOLIYASI\n━━━━━━━━━━━━━━\n'
+          f'Botning Telegram Stars balansi: {fmt(real_balance)} ⭐\n\n'
+          f'So‘nggi {len(transactions)} tranzaksiya (ko‘pi bilan 100):\n'
+          f'📥 Invoice tushumi: {fmt(totals["invoices"])} ⭐\n'
+          f'📤 Refund: {fmt(totals["refunds"])} ⭐\n'
+          f'🎁 Gift/Premium xarajati: {fmt(totals["delivery"])} ⭐\n'
+          f'Boshqa tushum: {fmt(totals["other_in"])} ⭐\n'
+          f'Boshqa chiqim: {fmt(totals["other_out"])} ⭐\n')
+    # A cash-flow difference is not profit. Reconcile only a bounded sample
+    # of durable fulfilled orders to the original Telegram charge.
+    verified=0
+    margin=Decimal(0)
+    if premium.bridge_configured():
+        for tx,party in sorted(payments,key=lambda pair: pair[0].get('date',0) if type(pair[0].get('date')) is int else 0,reverse=True)[:3]:
+            if tx['id'] in refund_ids:
+                continue
+            order_id=party.get('invoice_payload')
+            buyer=(party.get('user') or {}).get('id') if isinstance(party.get('user'),dict) else None
+            if not isinstance(order_id,str) or not re.fullmatch(r'(gift|premium):[A-Za-z0-9_-]{20,64}',order_id) or type(buyer) is not int:
+                continue
+            try:
+                row=premium.bridge('lookup',uid=buyer,id=order_id).get('row')
+                if not isinstance(row,dict) or row.get('state')!='fulfilled' or row.get('charge')!=tx['id'] or row.get('uid')!=buyer:
+                    continue
+                cost,price=row.get('cost'),row.get('price')
+                if type(cost) is not int or type(price) is not int or not 0<cost<=100000 or not 0<price<=100000 or finance_amount(tx)!=Decimal(price):
+                    continue
+                margin+=Decimal(price-cost)
+                verified+=1
+            except Exception:
+                continue
+    if verified:
+        text+=f'\nBaza bilan solishtirilgan {verified} ta bajarilgan buyurtma: yalpi marja {fmt(margin)} ⭐ (hosting va boshqa xarajatlardan oldin).'
+    else:
+        text+='\nTasdiqlangan bajarilgan buyurtma marjasi: ma’lumot yo‘q.'
+    text+=('\n\nBu hisobot jami sof foyda yoki yechishga tayyor mablag‘ emas. '
+           'NFT, refund zaxirasi va hosting uchun mablag‘ni alohida rejalashtiring. '
+           'Bot balansi shaxsiy balans emas. Fragment mukofotiga Stars yechish 21 kungacha kutishi mumkin. '
+           'Avtomatik pul yechish va shaxsiy xarid o‘chirilgan.')
+    return screen(text,rows)
+
+
+# Offline checks: actual Telegram direction, matching refund ID, no false
+# settled profit or spendable balance from invoice receipts.
+_finance_test,_,_finance_refunds=finance_summary([
+    {'id':'a','amount':110,'source':{'type':'user','transaction_type':'invoice_payment'}},
+    {'id':'b','amount':100,'receiver':{'type':'user','transaction_type':'gift_purchase'}},
+    {'id':'a','amount':110,'receiver':{'type':'user','transaction_type':'invoice_payment'}}])
+assert _finance_test['invoices']==110 and _finance_test['delivery']==100 and _finance_test['refunds']==110 and 'a' in _finance_refunds
+assert finance_text_amount(Decimal('100'))=='100'
+del _finance_test,_finance_refunds
 
 
 def main_menu(user_id, owner=None):
@@ -744,6 +867,10 @@ def handle(update,send,owner=None):
             return
         value=callback.get('data','')
         if not subscription_gate(chat['id'],user_id,send,msg,owner): return
+        if value=='admin_finance':
+            text,markup=admin_finance_page(user_id,owner,send)
+            send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
+            return
         if value in ('admin_health','admin_collectibles'):
             if role_for(user_id,owner)=='user':
                 send('sendMessage',{'chat_id':chat['id'],'text':'🔒 Ruxsat yo‘q.'})
@@ -856,6 +983,10 @@ def handle(update,send,owner=None):
         send('sendMessage',{'chat_id':chat['id'],'text':f'🆔 Sizning Telegram ID: {user_id}'})
         return
     if command not in ('/paysupport','/terms') and not subscription_gate(chat['id'],user_id,send,owner=owner): return
+    if command=='/finance':
+        text,markup=admin_finance_page(user_id,owner,send)
+        send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
+        return
     if command in ('/fragpremium','/fragstars','/fragname'):
         text,markup=fragment_command(command,msg['text'])
         send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
