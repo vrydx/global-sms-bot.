@@ -299,6 +299,14 @@ def handle(update,send,owner=None):
         if value=='business_status':
             send('sendMessage',{'chat_id':chat['id'],'text':business_shop.status(user_id,send)})
             return
+        req=re.fullmatch(r'prequest:(3|6|12)',value)
+        if req:
+            premium.request_order(chat['id'],user_id,send,months=int(req[1]))
+            return
+        req=re.fullmatch(r'grequest:([01]):(\d{1,24})',value)
+        if req:
+            premium.request_order(chat['id'],user_id,send,gid=req[2],upgrade=req[1]=='1')
+            return
         gm=re.fullmatch(r'ginvoice:([01]):(\d{1,24}):(\d{1,6})',value)
         if gm:
             premium.gift_invoice(chat['id'],user_id,gm[2],gm[1]=='1',int(gm[3]),send)
