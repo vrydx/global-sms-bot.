@@ -78,6 +78,16 @@ def main():
             print('Shop ledger: '+premium.store_health(),flush=True)
             print(ton_market.health(),flush=True)
             print(stars_resale.health(),flush=True)
+            # Partner API startup probe: GET market quotes only; no trading or spending.
+            partner_key=os.getenv('NFT_PROVIDER_API_KEY','').strip()
+            if partner_key:
+                try:
+                    rate,items=bot._portals_quotes(partner_key)
+                    print('Portals API: authenticated; read-only listing sample: '+str(len(items))+' eligible NFTs',flush=True)
+                except Exception as error:
+                    print('Portals API: verification failed ('+type(error).__name__+')',flush=True)
+            else:
+                print('Portals API: not configured',flush=True)
             # Confirm official collectible preview metadata without sending a message
             # or using a personal account, payment, or application API credentials.
             try:
