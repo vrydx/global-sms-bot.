@@ -9,6 +9,7 @@ import secrets
 import urllib.request
 import urllib.error
 import sms_test
+import premium
 
 def screen(text, rows=None):
     return text, {'inline_keyboard': rows or [[{'text':'⬅️ Asosiy menyu','callback_data':'services'}]]}
@@ -97,6 +98,10 @@ def digital_service(name):
          [{'text':'⬅️ Asosiy menyu','callback_data':'services'}]])
 
 def view(name,chat_id,user_id):
+    if name=='premium': return premium.page()
+    if name.startswith('premium_plan:') and name[13:].isdigit(): return premium.plan(int(name[13:]))
+    if name=='paysupport': return screen(premium.support_text())
+    if name=='orders': return screen(premium.orders(user_id))
     if name in DIGITAL_SERVICES:
         return digital_service(name)
     if name=='servers':
@@ -204,6 +209,12 @@ def subscription_gate(chat_id,user_id,send,callback_message=None):
     return False
 
 def handle(update,send,owner=None):
+    if 'pre_checkout_query' in update:
+        premium.precheckout(update['pre_checkout_query'],send)
+        return
+    if 'successful_payment' in update.get('message',{}):
+        premium.payment(update['message'],send)
+        return
     callback=update.get('callback_query')
     if callback:
         send('answerCallbackQuery',{'callback_query_id':callback['id']})
@@ -223,6 +234,10 @@ def handle(update,send,owner=None):
             send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
             return
         if value=='noop': return
+        match=re.fullmatch(r'premium_invoice:(3|6|12):(\d{1,6})',value)
+        if match:
+            premium.invoice(chat['id'],user_id,int(match[1]),int(match[2]),send)
+            return
         if value=='services':
             text,markup=main_menu(user_id)
             send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
@@ -254,6 +269,9 @@ def handle(update,send,owner=None):
         send('sendMessage',{'chat_id':chat['id'],'text':f'🆔 Sizning Telegram ID: {user_id}'})
         return
     if owner and user_id!=owner:
+        return
+    if command in ('/paysupport','/terms'):
+        send('sendMessage',{'chat_id':chat['id'],'text':premium.support_text() if command=='/paysupport' else premium.TERMS})
         return
     if not subscription_gate(chat['id'],user_id,send): return
     if command=='/testotp':
