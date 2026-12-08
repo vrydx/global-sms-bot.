@@ -105,7 +105,14 @@ def digital_service(name):
 def view(name,chat_id,user_id):
     if name=='premium': return premium.page()
     if name.startswith('premium_plan:') and name[13:].isdigit(): return premium.plan(int(name[13:]))
-    if name=='paysupport': return screen(premium.support_text())
+    if name in ('paysupport','support'):
+        contact=premium.support()
+        rows=[]
+        if contact:
+            rows.append([{'text':'☎️ Administrator '+contact,'url':'https://t.me/'+contact[1:]}])
+        rows.append([{'text':'📋 Buyurtmalar','callback_data':'orders'}])
+        rows.append([{'text':'⬅️ Asosiy menyu','callback_data':'services'}])
+        return screen('☎️ Murojaat\n\n'+premium.support_text(),rows)
     if name=='orders': return screen(premium.orders(user_id))
     if name in DIGITAL_SERVICES:
         return digital_service(name)
@@ -130,8 +137,6 @@ def view(name,chat_id,user_id):
     if name=='guide':
         return screen('📚 Qo‘llanma\n\nShaxsiy raqamlar bo‘limida o‘zingiz nazorat qiladigan SMS raqamini tekshirishingiz mumkin.\n\nSinov kodi haqiqiy akkaunt OTPsi emas. Login kodlarini botga yubormang.',
         [[{'text':'Bepul sinov kodi','callback_data':'demo_otp'}],[{'text':'⬅️ Asosiy menyu','callback_data':'services'}]])
-    if name=='support':
-        return screen('☎️ Murojaat\n\nYordam uchun alohida kontakt hali sozlanmagan.')
     return main_menu(user_id)
 
 class TelegramError(Exception):
@@ -296,7 +301,11 @@ def handle(update,send,owner=None):
     if owner and user_id!=owner:
         return
     if command in ('/paysupport','/terms'):
-        send('sendMessage',{'chat_id':chat['id'],'text':premium.support_text() if command=='/paysupport' else premium.TERMS})
+        if command=='/paysupport':
+            text,markup=view('paysupport',chat['id'],user_id)
+            send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
+        else:
+            send('sendMessage',{'chat_id':chat['id'],'text':premium.TERMS})
         return
     if not subscription_gate(chat['id'],user_id,send): return
     if command=='/testotp':
