@@ -72,7 +72,9 @@ def profile_page(user_id, owner=None, admin_only=False, identity=None):
         if role == 'owner':
             text += '\n\nAdmin huquqi serverdagi tasdiqlangan Telegram ID ro‘yxati orqali beriladi.'
     else:
-        text += '\n\nBu bot ichidagi shaxsiy profil. Telegram Business yoki Premium shart emas.'
+        text += '\n\nShaxsiy savdo profili • Telegram Business ixtiyoriy. So‘mda narx, Stars orqali to‘lov.'
+        rows.insert(0,[{'text':'💳 Hamyon va xaridlar tarixi','callback_data':'customer_wallet','style':'primary'}])
+        rows.insert(1,[{'text':'🌟 Stars olish','callback_data':'fragment_stars'},{'text':'🔗 Business','callback_data':'customer_business'}])
         if role != 'user':
             rows.append([{'text':'🛡 Admin profil','callback_data':'admin'}])
     rows.append([{'text':'⬅️ Asosiy menyu','callback_data':'services'}])
@@ -209,7 +211,8 @@ def main_menu(user_id, owner=None):
         [{'text':'💎 NFT Market','callback_data':'nft'},{'text':'🏷 Username Market','callback_data':'fragment_names'}],
         [{'text':'📱 Collectible +888','callback_data':'fragment_numbers'},{'text':'🎮 Donat Market','callback_data':'pubg_uc'}],
         [{'text':'📈 NFT Trader','callback_data':'trader'},{'text':'💰 Earn GRAM','callback_data':'earn'}],
-        [{'text':'👤 Profil','callback_data':'account'},{'text':'📋 Buyurtmalar','callback_data':'orders'}],
+        [{'text':'👤 Profil','callback_data':'account'},{'text':'💳 Hamyon va tarix','callback_data':'customer_wallet'}],
+        [{'text':'🌟 Stars olish','callback_data':'fragment_stars'},{'text':'📋 Buyurtmalar','callback_data':'orders'}],
         [{'text':'💳 To‘lovlar','callback_data':'fragment_checkout'},{'text':'📣 SMM','callback_data':'smm'}],
         [{'text':'📚 Qo‘llanma','callback_data':'guide'},{'text':'☎️ Yordam','callback_data':'support'}],
         [{'text':'📢 Rasmiy kanal','url':'https://t.me/davlatbei'}]]
@@ -609,7 +612,50 @@ def fragment_checkout_page(uid,send):
 
 
 def fragment_stars_page():
-    return screen('Stars sotib olish xizmati olib tashlangan. Premium va Gift uchun Stars orqali to‘lov alohida saqlangan.',[fragment_back()])
+    return screen('🌟 Telegram Stars\n━━━━━━━━━━━━━━━━\nStarsni rasmiy Telegram usuli orqali xarid qiling. '
+                  'Ular shaxsiy Telegram balansingizga tushadi va botdagi raqamli mahsulotlar to‘loviga ishlatiladi.\n\n'
+                  'Starsni shaxsiy balansdan qayta sotish yoki o‘tkazish mumkin emas. Bu bot rasmiy Stars xarididan komissiya olmaydi.',
+                  [[{'text':'🌟 Rasmiy PremiumBot','url':'https://t.me/PremiumBot'}],
+                   [{'text':'💳 Hamyon va xaridlar','callback_data':'customer_wallet'}],fragment_back()])
+
+
+def customer_wallet_page(uid):
+    # This is an order history, not a stored-value or withdrawable wallet.
+    lines=['💳 SHAXSIY HISOB','━━━━━━━━━━━━━━━━',
+           'Telegram Stars balansi: Telegram sozlamalaridagi haqiqiy balans.',
+           'Alohida so‘m depoziti: ulanmagan.']
+    try:
+        if not premium.store_configured(): raise ValueError('Ledger unavailable')
+        if premium.bridge_configured():
+            data=premium.bridge('orders',uid=uid)
+            records=data.get('rows')
+            if not isinstance(records,list): raise ValueError('Orders unavailable')
+        else:
+            with premium.ledger() as db:
+                records=db.execute('SELECT price,state FROM orders WHERE uid=? ORDER BY created DESC LIMIT 10',(uid,)).fetchall()
+        counts={}
+        total=0
+        for row in records[:10]:
+            state=row['state']
+            counts[state]=counts.get(state,0)+1
+            if state=='fulfilled' and type(row['price']) is int and row['price']>0:
+                total+=row['price']
+        lines.extend([f'Oxirgi {min(len(records),10)} ta buyurtma:',
+                      f'✅ Bajarilgan: {counts.get("fulfilled",0)}',
+                      f'↩️ Qaytarilgan: {counts.get("refunded",0)}',
+                      f'📋 Bepul so‘rov: {counts.get("requested",0)}',
+                      f'Tasdiqlangan bajarilgan buyurtmalar summasi: {total:,} ⭐'])
+    except Exception:
+        lines.append('Buyurtmalar bazasi hozir tasdiqlanmadi.')
+    lines.append('Raqamli mahsulotlar Telegram Stars orqali to‘lanadi. Bank kartasi, CVV yoki SMS kodini botga yubormang.')
+    return screen('\n\n'.join(lines),[
+        [{'text':'💳 Mahsulot uchun to‘lov','callback_data':'fragment_checkout'}],
+        [{'text':'🌟 Stars olish','callback_data':'fragment_stars'},{'text':'📋 Buyurtmalar','callback_data':'orders'}],
+        [{'text':'🔗 Telegram Business','callback_data':'customer_business'}],
+        [{'text':'⬅️ Profil','callback_data':'account'}]])
+
+
+
 
 
 _names_lock = threading.Lock()
@@ -1285,6 +1331,7 @@ def provider_deposits_page(uid,owner):
 
 def view(name,chat_id,user_id,owner=None,identity=None):
     if name=='provider_deposits': return provider_deposits_page(user_id,owner)
+    if name=='customer_wallet': return customer_wallet_page(user_id)
     if name=='pubg_uc' or name.startswith('ucpack:'): return donat_page()
     donat_match=re.fullmatch(r'donat:(\d{1,5})',name)
     if donat_match: return donat_page(page=int(donat_match[1]))
@@ -1564,8 +1611,24 @@ def handle(update,send,owner=None):
                 text,markup=screen(premium.payment_status(user_id,send),[[{'text':'⬅️ NFT','callback_data':'nft'}]])
             send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
             return
-        if value=='business_status':
-            send('sendMessage',{'chat_id':chat['id'],'text':business_shop.status(user_id,send)})
+        if value in ('business_status','customer_business','customer_business_gifts'):
+            if value=='customer_business_gifts':
+                text,markup=business_shop.collectibles(user_id,send)
+                rows=(markup or {}).get('inline_keyboard',[])
+                rows.append([{'text':'⬅️ Business','callback_data':'customer_business'}])
+            else:
+                text=business_shop.status(user_id,send)
+                rows=[[{'text':'🔄 Tekshirish','callback_data':'customer_business'}],
+                      [{'text':'💎 Shaxsiy Business Giftlar','callback_data':'customer_business_gifts'}],
+                      [{'text':'⬅️ Profil','callback_data':'account'}]]
+            payload={'chat_id':chat['id'],'text':text,'reply_markup':{'inline_keyboard':rows}}
+            if msg.get('text') and msg.get('message_id'):
+                try:
+                    send('editMessageText',{**payload,'message_id':msg['message_id']})
+                    return
+                except TelegramError:
+                    pass
+            send('sendMessage',payload)
             return
         req=re.fullmatch(r'prequest:(3|6|12)',value)
         if req:
@@ -1635,7 +1698,8 @@ def handle(update,send,owner=None):
         send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
         return
     if command in ('/stars','/fragstars') or msg['text'].strip()=='🌟 Stars':
-        send_menu(chat['id'],user_id,send,owner)
+        text,markup=fragment_stars_page()
+        send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
         return
     if command in ('/fragpremium','/fragname'):
         text,markup=fragment_command(command,msg['text'])
@@ -1668,7 +1732,7 @@ def handle(update,send,owner=None):
         else:
             send('sendMessage',{'chat_id':chat['id'],'text':premium.TERMS})
         return
-    screens={'/donat':'pubg_uc','/uc':'pubg_uc','/numbers':'fragment_numbers','/usernames':'fragment_names','/trader':'trader','/earn':'earn','/fragment':'fragment','/admin':'admin','/profile':'account','/orders':'orders','/account':'account','/help':'guide','/support':'support','/premium':'premium','/gift':'gift','/nft':'nft','/smm':'smm','/channel':'channel'}
+    screens={'/wallet':'customer_wallet','/donat':'pubg_uc','/uc':'pubg_uc','/numbers':'fragment_numbers','/usernames':'fragment_names','/trader':'trader','/earn':'earn','/fragment':'fragment','/admin':'admin','/profile':'account','/orders':'orders','/account':'account','/help':'guide','/support':'support','/premium':'premium','/gift':'gift','/nft':'nft','/smm':'smm','/channel':'channel'}
     selection='admin' if msg['text'].strip()=='🛡 Admin profil' else ('account' if msg['text'].strip()=='👤 Mening hisobim' else KEY_VIEWS.get(msg['text'].strip(),screens.get(command,'services')))
     if selection=='services':
         send_menu(chat['id'],user_id,send,owner,greet=command=='/start')
