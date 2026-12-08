@@ -12,7 +12,7 @@ COSTS={3:1000,6:1500,12:2500}
 TERMS=('Premium va sovg‘alar faqat to‘lov qilgan Telegram akkauntiga yuboriladi. '
        'Narx Telegram Starsda ko‘rsatiladi. To‘lovdan oldin muddat va narxni tekshiring. '
        'Yetkazilmagan yoki muammoli buyurtma bo‘yicha /paysupport orqali sotuvchiga murojaat qiling. '
-       'Nizolar va qaytarish so‘rovlari sotuvchi tomonidan ko‘rib chiqiladi.')
+       'Nizolar va qaytarish so‘rovlari sotuvchi tomonidan ko‘rib chiqiladi. Avval to‘lov rejimida Telegram balansini tekshiramiz; yetkazish imkonsiz bo‘lsa qaytarish yoki tekshiruv amalga oshiriladi.')
 
 def support():
     name=os.getenv('PREMIUM_SUPPORT_USERNAME','').strip().lstrip('@')
@@ -169,6 +169,9 @@ def pilot_allowed(uid):
     configured=os.getenv('SHOP_PILOT_USER_ID','').strip()
     return configured.isdecimal() and str(uid)==configured
 
+def pay_first_allowed():
+    return bridge_configured() and os.getenv('SHOP_PAY_FIRST','0')=='1'
+
 def funded(cost,send):
     try:
         amount=send('getMyStarBalance',{}).get('amount',0)
@@ -191,7 +194,7 @@ def payment_status(uid,send):
     else:
         status='Haqiqiy to‘lovlar yopiq.'
     if balance_text=='0 ⭐':
-        status+='\nZaxira 0: buyurtma uchun to‘lov olinmaydi.'
+        status+='\nAvval to‘lov rejimi: kichik Gift sinovidan keyin boshqa mos mahsulotlar ochiladi.' if active and pay_first_allowed() else '\nZaxira 0: buyurtma uchun to‘lov olinmaydi.'
     return ('💳 To‘lov holati\n\n'+health+'\nBot zaxirasi: '+balance_text+'\n'+status+
             '\n\nHaqiqiy xarid va yetkazish hali sinovdan o‘tmagan. Shaxsiy Stars balansingiz bot balansidan farq qiladi. Starsni Telegram orqali xarid qilish mumkin: https://t.me/PremiumBot')
 
@@ -225,7 +228,7 @@ def invoice(chat_id,uid,months,price,send):
     if chat_id!=uid or not enabled() or not pilot_allowed(uid) or prices().get(months)!=price:
         send('sendMessage',{'chat_id':chat_id,'text':'Premium savdosi faol emas yoki narx o‘zgargan. Menyudan qayta tanlang.'})
         return
-    if not funded(COSTS[months],send):
+    if not funded(COSTS[months],send) and not pay_first_allowed():
         return send('sendMessage',{'chat_id':chat_id,'text':'Xizmat uchun botning Stars zaxirasi yetarli emas. Hisob-faktura chiqarilmadi, pul olinmadi.','reply_markup':{'inline_keyboard':[[{'text':'📋 Bepul so‘rov qoldirish','callback_data':f'prequest:{months}'}],back()]}})
     token='premium:'+secrets.token_urlsafe(24)
     if bridge_configured():
@@ -306,7 +309,7 @@ def gift_invoice(chat_id,uid,gid,upgrade,price,send):
     if not item or sale_price(item[0])!=price or price>100000:
         return send('sendMessage',{'chat_id':chat_id,'text':'Sovg‘a narxi yoki mavjudligi o‘zgargan. Qayta tanlang.'})
     cost,label,_=item
-    if not funded(cost,send):
+    if not funded(cost,send) and not pay_first_allowed():
         return send('sendMessage',{'chat_id':chat_id,'text':'Sovg‘a uchun botning Stars zaxirasi yetarli emas. Pul olinmadi.','reply_markup':{'inline_keyboard':[[{'text':'📋 Bepul so‘rov qoldirish','callback_data':f'grequest:{int(upgrade)}:{gid}'}],back()]}})
     token='gift:'+secrets.token_urlsafe(24)
     if bridge_configured():
@@ -344,8 +347,8 @@ def bridge_precheckout(q,send):
         cost=item[0]
         limit=min(item[2].get('remaining_count',10**9),item[2].get('personal_remaining_count',10**9))
     balance=send('getMyStarBalance',{}).get('amount',0)
-    if not isinstance(balance,int) or balance<row['cost']: return False
-    return bridge('reserve',uid=uid,id=oid,amount=q['total_amount'],currency=q['currency'],query_id=q['id'],balance=balance,gift_cost=cost,gift_limit=limit).get('ok') is True
+    if not isinstance(balance,int) or (balance<row['cost'] and not pay_first_allowed()): return False
+    return bridge('reserve',pay_first=pay_first_allowed(),uid=uid,id=oid,amount=q['total_amount'],currency=q['currency'],query_id=q['id'],balance=balance,gift_cost=cost,gift_limit=limit).get('ok') is True
 
 def precheckout(q,send):
     ok=False
@@ -404,6 +407,24 @@ def payment(msg,send):
     if not valid:
         send('sendMessage',{'chat_id':uid,'text':'To‘lov qabul qilingan, buyurtma tekshiruvga yuborildi. /paysupport orqali murojaat qiling.'})
         return
+    state='review'
+    if row.get('pay_first'):
+        # Before making a delivery call, if actual Stars are insufficient, no gift
+        # has been attempted; it is safe to try returning this exact payment.
+        try:
+            available=send('getMyStarBalance',{}).get('amount')
+        except Exception:
+            available=None
+        if not isinstance(available,int) or available<row['cost']:
+            try:
+                if send('refundStarPayment',{'user_id':uid,'telegram_payment_charge_id':charge}) is True:
+                    state='refunded'
+            except Exception:
+                pass
+            if bridge('finish',uid=uid,id=payload,charge=charge,state=state).get('ok') is not True:
+                raise RuntimeError('Refund state requires reconciliation')
+            send('sendMessage',{'chat_id':uid,'text':'✅ Stars qaytarildi. Xizmat yuborilmadi.' if state=='refunded' else 'To‘lov tekshiruvda. /paysupport orqali murojaat qiling.'})
+            return
     try:
         if row['kind']=='gift':
             delivered=send('sendGift',{'user_id':uid,'gift_id':row['gift_id'],'pay_for_upgrade':bool(row['upgrade'])})
@@ -412,9 +433,12 @@ def payment(msg,send):
         else:
             delivered=False
         state='fulfilled' if delivered is True else 'review'
+        if delivered is False and row.get('pay_first'):
+            if send('refundStarPayment',{'user_id':uid,'telegram_payment_charge_id':charge}) is True:
+                state='refunded'
     except Exception:
-        # A timeout may mean the gift was actually delivered. Never retry automatically
-        # or refund before the operator reconciles the Telegram transaction.
+        # Only explicit HTTP 400 rejection of the delivery itself is definitive.
+        # Ambiguous network outcomes must be reconciled, never blindly retried.
         state='review'
     if bridge_configured():
         if bridge('finish',uid=uid,id=payload,charge=charge,state=state).get('ok') is not True:
@@ -423,7 +447,7 @@ def payment(msg,send):
         with ledger() as db:
             db.execute('UPDATE receipts SET state=? WHERE charge=?',(state,charge))
             db.execute('UPDATE orders SET state=? WHERE id=?',(state,payload))
-    send('sendMessage',{'chat_id':uid,'text':(('✅ Sovg‘a yuborildi!' if row['kind']=='gift' else '✅ Premium yuborildi! Muddat: '+str(row['months'])+' oy.') if state=='fulfilled' else 'To‘lov qayd etildi. Yetkazilish tekshiruvda. /paysupport orqali murojaat qiling.')})
+    send('sendMessage',{'chat_id':uid,'text':(('✅ Sovg‘a yuborildi!' if row['kind']=='gift' else '✅ Premium yuborildi! Muddat: '+str(row['months'])+' oy.') if state=='fulfilled' else ('✅ Stars qaytarildi. Xizmat yuborilmadi.' if state=='refunded' else 'To‘lov qayd etildi. Yetkazilish tekshiruvda. /paysupport orqali murojaat qiling.'))})
 
 def orders(uid):
     if not store_configured():
@@ -436,7 +460,7 @@ def orders(uid):
                 records=db.execute('SELECT months,price,state,kind,upgrade FROM orders WHERE uid=? ORDER BY created DESC LIMIT 10',(uid,)).fetchall()
     except Exception:
         return '📋 Buyurtmalar bazasi vaqtincha mavjud emas. /paysupport orqali murojaat qiling.'
-    labels={'requested':'Bepul so‘rov — to‘lanmagan','new':'To‘lov kutilmoqda','approved':'To‘lov tasdig‘i kutilmoqda','delivering':'Tekshiruvda','fulfilled':'Bajarildi','review':'Tekshiruvda'}
+    labels={'requested':'Bepul so‘rov — to‘lanmagan','new':'To‘lov kutilmoqda','approved':'To‘lov tasdig‘i kutilmoqda','delivering':'Tekshiruvda','fulfilled':'Bajarildi','review':'Tekshiruvda','refunded':'Stars qaytarildi'}
     return '📋 Raqamli xizmatlar buyurtmalari\n\n'+('\n'.join(f"{('Kolleksion yangilashli Gift' if r['upgrade'] else 'Gift') if r['kind']=='gift' else str(r['months'])+' oy Premium'} — {r['price']} ⭐ — {labels.get(r['state'],r['state'])}" for r in records) or 'Buyurtma yo‘q.')
 
 def support_text():
