@@ -767,7 +767,7 @@ def fragment_wallet_page(uid,owner):
         packages=(result.get('premium') or {}).get('packages')
         if not isinstance(packages,list): raise ValueError('Packages unavailable')
         months=sorted(set(p.get('months') for p in packages if isinstance(p,dict) and type(p.get('months')) is int and p['months'] in (3,6,12)))
-        return screen(f'💳 StarsAPI kassa\nGRAM: {ton}\nUSDT: {usdt}\nGaz zaxirasi: {gas_label}\nBalansga sig‘adigan Premium: '+(', '.join(str(m)+' oy' for m in months) or 'yo‘q')+'\n\nFaqat o‘qish. To‘lov va xarid amalga oshirilmaydi.',rows)
+        return screen(f'💳 StarsAPI kassa\nTON: {ton}\nUSDT: {usdt}\nGaz zaxirasi: {gas_label}\nBalansga sig‘adigan Premium: '+(', '.join(str(m)+' oy' for m in months) or 'yo‘q')+'\n\nFaqat o‘qish. To‘lov va xarid amalga oshirilmaydi.',rows)
     except Exception:
         return screen('Kassa balansini yoki xarid imkoniyatini tasdiqlab bo‘lmadi. Pul olinmadi.',rows)
 
@@ -1172,10 +1172,21 @@ def yupay_get(path,key):
             'Authorization':'Bearer '+key,'Accept':'application/json',
             'User-Agent':'DigitalMarketReadOnly/1.0'},method='GET')
         with urllib.request.build_opener(_PortalsNoRedirect()).open(req,timeout=8) as response:
-            raw=response.read(4000001)
-        if len(raw)>4000000: raise ValueError('YuPay response too large')
-        data=json.loads(raw)
-        if not isinstance(data,dict): raise ValueError('YuPay response invalid')
+            raw=response.read(16000001)
+        if len(raw)>16000000: raise ValueError('YUPAY_TOO_LARGE')
+        try:
+            data=json.loads(raw)
+        except (ValueError,UnicodeError):
+            raise ValueError('YUPAY_INVALID_JSON') from None
+        if not isinstance(data,dict): raise ValueError('YUPAY_INVALID_OBJECT')
+        if path=='/catalog' and not isinstance(data.get('brands'),list):
+            for wrapper in ('data','result'):
+                nested=data.get(wrapper)
+                if isinstance(nested,dict) and isinstance(nested.get('brands'),list):
+                    data=nested
+                    break
+            else:
+                raise ValueError('YUPAY_BRANDS_MISSING')
         _yupay_cache[path]=(time.monotonic(),data)
         return data
 
@@ -1319,7 +1330,20 @@ def provider_deposits_page(uid,owner):
         lines.append(f'🎮 YuPay: {balance} USD'+(' ≈ '+uzs_display(balance,fx) if fx else ''))
     except Exception:
         lines.append('🎮 YuPay: balans tasdiqlanmadi.')
-    lines.append('⭐ StarsAPI va 💎 Portals balansi alohida tekshiriladi. Depozit rasmiy provayder kabinetida to‘ldiriladi, bot mijozlardan depozit qabul qilmaydi.')
+    try:
+        data=_portals_private_read('/users/wallets/',os.getenv('NFT_PROVIDER_API_KEY','').strip())
+        balance=nft_decimal(data.get('balance'),Decimal(0),Decimal('100000000000'))
+        lines.append(f'💎 Portals: {balance} GRAM')
+    except Exception:
+        lines.append('💎 Portals: balans tasdiqlanmadi.')
+    try:
+        data=fragment_api('/wallet/balance',None,fragment_key())
+        ton=nft_decimal(data.get('balance_ton'),Decimal(0),Decimal('100000000000'))
+        usdt=nft_decimal(data.get('balance_usdt'),Decimal(0),Decimal('100000000000'))
+        lines.append(f'⭐ StarsAPI: {ton} TON / {usdt} USDT')
+    except Exception:
+        lines.append('⭐ StarsAPI: balans tasdiqlanmadi.')
+    lines.append('Depozit rasmiy provayder kabinetida to‘ldiriladi. Bu faqat balans tekshiruvi; mijozlardan pul olinmaydi.')
     if fx: lines.append('USD/UZS: Markaziy bank, '+date+'.')
     return screen('\n\n'.join(lines),[
         [{'text':'🎮 YuPay kabineti','url':'https://reseller.yupay.uz/'}],
@@ -1732,7 +1756,7 @@ def handle(update,send,owner=None):
         else:
             send('sendMessage',{'chat_id':chat['id'],'text':premium.TERMS})
         return
-    screens={'/wallet':'customer_wallet','/donat':'pubg_uc','/uc':'pubg_uc','/numbers':'fragment_numbers','/usernames':'fragment_names','/trader':'trader','/earn':'earn','/fragment':'fragment','/admin':'admin','/profile':'account','/orders':'orders','/account':'account','/help':'guide','/support':'support','/premium':'premium','/gift':'gift','/nft':'nft','/smm':'smm','/channel':'channel'}
+    screens={'/deposit':'provider_deposits','/wallet':'customer_wallet','/donat':'pubg_uc','/uc':'pubg_uc','/numbers':'fragment_numbers','/usernames':'fragment_names','/trader':'trader','/earn':'earn','/fragment':'fragment','/admin':'admin','/profile':'account','/orders':'orders','/account':'account','/help':'guide','/support':'support','/premium':'premium','/gift':'gift','/nft':'nft','/smm':'smm','/channel':'channel'}
     selection='admin' if msg['text'].strip()=='🛡 Admin profil' else ('account' if msg['text'].strip()=='👤 Mening hisobim' else KEY_VIEWS.get(msg['text'].strip(),screens.get(command,'services')))
     if selection=='services':
         send_menu(chat['id'],user_id,send,owner,greet=command=='/start')
