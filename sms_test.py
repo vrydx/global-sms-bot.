@@ -2,12 +2,15 @@
 import base64
 import hashlib
 import hmac
+import json
+import urllib.request
+import urllib.error
 import os
 import re
 import secrets
 import threading
 import time
-from urllib.parse import parse_qsl
+from urllib.parse import parse_qsl, urlencode
 
 _LOCK = threading.Lock()
 _PENDING = None
@@ -29,21 +32,54 @@ def config():
 def ready():
     return config() is not None
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+def owned_number(cfg):
+    # Read-only, exact-number inventory check. Never purchases numbers, reads
+    # message history, or forwards third-party verification messages.
+    _, account, token, _, receiver=cfg
+    url='https://api.twilio.com/2010-04-01/Accounts/'+account+'/IncomingPhoneNumbers.json?'+urlencode({'PhoneNumber':receiver,'PageSize':20})
+    credential=base64.b64encode((account+':'+token).encode()).decode('ascii')
+    request=urllib.request.Request(url,headers={'Authorization':'Basic '+credential,'Accept':'application/json'},method='GET')
+    try:
+        with urllib.request.build_opener(_NoRedirect()).open(request,timeout=6) as response:
+            raw=response.read(262145)
+        if len(raw)>262144:
+            return False
+        data=json.loads(raw)
+        if not isinstance(data,dict):
+            return False
+        return any(isinstance(n,dict) and n.get('account_sid')==account and n.get('phone_number')==receiver and isinstance(n.get('capabilities'),dict) and n['capabilities'].get('sms') is True for n in data.get('incoming_phone_numbers',[]))
+    except (OSError,ValueError,TypeError):
+        return False
+
+def status(chat_id,user_id,send):
+    cfg=config()
+    if not cfg or chat_id!=user_id or cfg[0]!=user_id:
+        return send('sendMessage',{'chat_id':chat_id,'text':'Shaxsiy SMS tekshiruvi egasi uchun sozlanadi. Hozir raqam tasdiqlanmagan yoki sizga biriktirilmagan. Pul olinmaydi.'})
+    verified=owned_number(cfg)
+    return send('sendMessage',{'chat_id':chat_id,'text':('✅ Twilio hisobingizdagi SMS raqami tasdiqlandi. SMS yetkazilishini sinash mumkin.' if verified else 'Raqam egaligi yoki SMS imkoniyati tasdiqlanmadi. Twilio hisobingizni tekshiring. Pul olinmadi.')})
+
 def start(chat_id, user_id, send):
     global _PENDING
     cfg = config()
     if not cfg:
-        send('sendMessage', {'chat_id':chat_id, 'text':'Private SMS test is not configured. Set up your own SMS provider account and number first.'})
+        send('sendMessage', {'chat_id':chat_id, 'text':'Shaxsiy SMS sinovi sozlanmagan. O‘zingizga tegishli provayder hisobi va raqam kerak. Pul olinmaydi.'})
         return
     owner, _, _, sender, receiver = cfg
     if chat_id != owner or user_id != owner:
-        send('sendMessage', {'chat_id':chat_id, 'text':'This private test is restricted to the configured owner.'})
+        send('sendMessage', {'chat_id':chat_id, 'text':'Shaxsiy SMS sinovidan faqat raqam egasi foydalanishi mumkin.'})
+        return
+    if not owned_number(cfg):
+        send('sendMessage', {'chat_id':chat_id,'text':'Raqam egaligi tasdiqlanmadi. Twilio hisobingizdagi SMS raqamini tekshiring. Pul olinmadi.'})
         return
     code = f'{secrets.randbelow(1000000):06d}'
     body = 'APP SMS TEST '+secrets.token_hex(12)+' '+code
     with _LOCK:
         _PENDING = (time.monotonic()+600, body, code)
-    send('sendMessage', {'chat_id':owner,'text':'Private SMS transport test\n\nSend the exact test text below from your approved test phone to '+receiver+' within 10 minutes:\n\n'+body+'\n\nThis test code was generated here. It cannot verify any third-party account.'})
+    send('sendMessage', {'chat_id':owner,'text':'Shaxsiy SMS sinovi\n\nQuyidagi maxsus sinov matnini tasdiqlangan telefoningizdan ushbu raqamga yuboring: '+receiver+' (10 daqiqa ichida):\n\n'+body+'\n\nBu bot yaratgan sinov kodi. Boshqa akkauntlarni tasdiqlamaydi.'})
 
 def inbound(raw, signature, url, send):
     global _PENDING
@@ -75,5 +111,5 @@ def inbound(raw, signature, url, send):
         if not hmac.compare_digest(fields.get('Body','').encode(), challenge.encode()):
             return 200
         _PENDING = None
-    send('sendMessage', {'chat_id':owner, 'text':'Private test SMS received successfully.\n\nTest code: '+code+'\n\nTransport verified. This is a synthetic test code, not an account OTP.'})
+    send('sendMessage', {'chat_id':owner, 'text':'✅ Shaxsiy SMS sinovi muvaffaqiyatli.\n\nSinov kodi: '+code+'\n\nSMS yetkazilishi tasdiqlandi. Bu sun’iy test kodi, akkaunt OTPsi emas.'})
     return 200
