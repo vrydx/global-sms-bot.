@@ -67,6 +67,7 @@ def postgres_ledger():
     with psycopg.connect(database_url(),connect_timeout=3,row_factory=dict_row) as connection:
         connection.execute("SET LOCAL lock_timeout = '2000ms'")
         connection.execute("SET LOCAL statement_timeout = '4000ms'")
+        connection.execute('SET LOCAL search_path TO shop_private, pg_catalog')
         connection.execute('SELECT pg_advisory_xact_lock(176491572)')
         connection.execute("CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY, uid BIGINT NOT NULL, months INTEGER NOT NULL, price INTEGER NOT NULL, cost INTEGER NOT NULL, created BIGINT NOT NULL, state TEXT NOT NULL, query_id TEXT, charge TEXT UNIQUE, kind TEXT NOT NULL DEFAULT 'premium', gift_id TEXT, upgrade INTEGER NOT NULL DEFAULT 0)")
         connection.execute('CREATE TABLE IF NOT EXISTS receipts (charge TEXT PRIMARY KEY, uid BIGINT NOT NULL, payload TEXT NOT NULL, amount INTEGER NOT NULL, state TEXT NOT NULL)')
