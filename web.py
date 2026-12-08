@@ -136,6 +136,7 @@ def main():
                 commands = [
                     {'command':'start','description':'Asosiy menyu'},
                     {'command':'fragment','description':'Fragment Market'},
+                    {'command':'usernames','description':'Username Market'},
                     {'command':'profile','description':'Mening profilim'},
                     {'command':'orders','description':'Buyurtmalarim'},
                     {'command':'account','description':'Mening hisobim'},
