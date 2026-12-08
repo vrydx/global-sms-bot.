@@ -1040,45 +1040,103 @@ def earn_page():
                    [{'text':'⬅️ Asosiy menyu','callback_data':'services'}]])
 
 
-# Midasbuy Uzbekistan public retail reference, not a live reseller quote.
+# YuPay Merchant API: authenticated read-only catalog and balance.
+# Real order creation intentionally disabled until fulfillment/receipt integration passes.
 _UC_ROOT='https://www.midasbuy.com/midasbuy/uz/buy/pubgm'
-_UC_REFERENCE={30:(0,5750),60:(0,11500),300:(25,57500),600:(60,115000),
-               1500:(300,287500),3000:(850,575000),6000:(2100,1150000)}
-def uc_page(amount=0):
-    back=[{'text':'⬅️ Asosiy menyu','callback_data':'services'}]
-    markup=premium.markup_percent()
-    if amount not in _UC_REFERENCE:
-        rows=[]
-        for group in ((30,60),(300,600),(1500,3000),(6000,)):
-            rows.append([{'text':f'🎮 {n:,} UC','callback_data':f'ucpack:{n}'} for n in group])
-        rows.extend([[{'text':'🌐 Midasbuy rasmiy do‘koni','url':_UC_ROOT}],back])
-        return screen('🎮 PUBG MOBILE • UC DONAT\n━━━━━━━━━━━━━━━━\n'
-                      'Paketni tanlang. Hisoblangan narxga serverdagi ustama qo‘shiladi.\n\n'
-                      'Rasmiy Midasbuy’da Player ID va mintaqani tekshirib to‘ldirish mumkin. '
-                      'Bot parol, SMS yoki login kodini so‘ramaydi.\n'
-                      'Narxlar avvalgi ochiq katalogdan olingan namuna; jonli narx va bonuslar o‘zgaradi. '
-                      'UC avtomatik yetkazish va bot ichida to‘lov hali faol emas.',rows)
-    bonus,cost=_UC_REFERENCE[amount]
-    total=premium.sale_price(cost) if markup is not None else None
-    lines=[f'🎮 PUBG MOBILE — {amount:,} UC',f'Namuna bonus: {bonus:,} UC',
-           f'Avvalgi Midasbuy narxi: {cost:,} so‘m']
-    if total is not None:
-        lines.extend([f'Ustama: {markup}%',f'Hisoblangan narx: {total:,} so‘m'])
-    lines.append('Bu joriy narx emas. Midasbuy’da paket, mintaqa va Player ID’ni tekshiring. Rasmiy xarid narxi botning ustamali hisobidan farq qiladi.')
-    rows=[[{'text':'🌐 Midasbuy’da xarid','url':_UC_ROOT}]]
-    support=premium.support()
-    if support and total is not None:
-        draft=f'Assalomu alaykum. PUBG MOBILE {amount} UC paketiga bepul narx so‘rovi. Yakuniy narx va yetkazish imkoniyatini tasdiqlang.'
-        rows.append([{'text':'📋 Bepul buyurtma so‘rovi','url':'https://t.me/'+support[1:]+'?text='+urllib.parse.quote(draft,safe='')}])
-    rows.extend([[{'text':'⬅️ UC paketlari','callback_data':'pubg_uc'}],back])
-    lines.append('Bot hozir UC uchun pul olmaydi. Rasmiy hamkor API ulanmagan.')
-    return screen('\n\n'.join(lines),rows)
+_YUPAY_ROOT='https://api.yupay.uz/merchant/v1'
+_yupay_lock=threading.Lock()
+_yupay_cache={}
+
+
+def yupay_key():
+    key=os.getenv('YUPAY_API_KEY','').strip()
+    return key if re.fullmatch(r'ypk_[A-Za-z0-9_-]{8,500}',key) else ''
+
+
+def yupay_get(path,key):
+    if path not in ('/me','/catalog') or not key:
+        raise ValueError('Read-only YuPay route required')
+    with _yupay_lock:
+        old=_yupay_cache.get(path)
+        if old and time.monotonic()-old[0] < 60:
+            return old[1]
+        req=urllib.request.Request(_YUPAY_ROOT+path,headers={
+            'Authorization':'Bearer '+key,'Accept':'application/json',
+            'User-Agent':'DigitalMarketReadOnly/1.0'},method='GET')
+        with urllib.request.build_opener(_PortalsNoRedirect()).open(req,timeout=8) as response:
+            raw=response.read(4000001)
+        if len(raw)>4000000: raise ValueError('YuPay response too large')
+        data=json.loads(raw)
+        if not isinstance(data,dict): raise ValueError('YuPay response invalid')
+        _yupay_cache[path]=(time.monotonic(),data)
+        return data
+
+
+def yupay_pubg_items(data):
+    items=[]
+    seen=set()
+    brands=data.get('brands')
+    if not isinstance(brands,list): raise ValueError('Invalid catalog')
+    for brand in brands:
+        if not isinstance(brand,dict) or brand.get('slug')!='pubg-mobile': continue
+        products=brand.get('products')
+        if not isinstance(products,list): continue
+        for product in products:
+            if not isinstance(product,dict) or not isinstance(product.get('skus'),list): continue
+            for sku in product['skus']:
+                if not isinstance(sku,dict) or sku.get('kind')!='fixed': continue
+                if sku.get('stock')==0: continue
+                sid=sku.get('sku_id')
+                name=sku.get('name')
+                if not isinstance(sid,str) or not re.fullmatch(r'[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}',sid) or sid in seen: continue
+                if not isinstance(name,str) or not name.strip() or len(name)>100: continue
+                try: price=nft_decimal(sku.get('price_usd'),Decimal('0.000001'),Decimal(1000000))
+                except ValueError: continue
+                seen.add(sid)
+                items.append((sid,name,price))
+    return sorted(items,key=lambda item:item[2])[:40]
+
+
+def uc_page(sid=None):
+    back=[[{'text':'⬅️ Asosiy menyu','callback_data':'services'}]]
+    rows=[]
+    title=['🎮 PUBG MOBILE • UC DONAT','━━━━━━━━━━━━━━━━']
+    key=yupay_key()
+    if not key:
+        title.append('Ulgurji YuPay API kaliti hali saqlanmagan. Jonli paket narxi noma’lum.')
+    else:
+        try:
+            markup=premium.markup_percent()
+            if markup is None: raise ValueError('Invalid markup')
+            items=yupay_pubg_items(yupay_get('/catalog',key))
+            if sid:
+                items=[item for item in items if item[0]==sid]
+            title.append(f'YuPay katalogi • Ustama {markup}%')
+            for item_id,name,cost in items[:10]:
+                quote=fragment_price(cost)
+                title.append(f'{name}\nUlgurji: {cost} USD\nHisoblangan: {quote} ⭐')
+                if not sid:
+                    rows.append([{'text':f'{name[:38]} • {quote} ⭐','callback_data':'ucsku:'+item_id}])
+                else:
+                    contact=premium.support()
+                    if contact:
+                        draft=f'Assalomu alaykum. {name} PUBG UC uchun bepul buyurtma so‘rovi. Yakuniy narxni tasdiqlang.'
+                        rows.append([{'text':'📋 Bepul so‘rov','url':'https://t.me/'+contact[1:]+'?text='+urllib.parse.quote(draft,safe='')}])
+            if not items: title.append('Mos mavjud UC paketi tasdiqlanmadi.')
+            title.append('Hisoblangan Stars narxi kurs sozlamasi asosida; haqiqiy to‘lov emas. Katalog 60 soniyagacha keshlanadi.')
+        except Exception:
+            title.append('YuPay narxlari tasdiqlanmadi. Soxta narx ko‘rsatilmaydi.')
+    title.append('Bot orqali UC uchun pul olinmaydi. Avtomatik buyurtma faol emas. Midasbuy rasmiy sahifasida mustaqil xarid qilish mumkin.')
+    if sid: rows.append([{'text':'⬅️ UC katalogi','callback_data':'pubg_uc'}])
+    rows.append([{'text':'🌐 Midasbuy rasmiy do‘koni','url':_UC_ROOT}])
+    return screen('\n\n'.join(title),rows+back)
 
 
 def view(name,chat_id,user_id,owner=None,identity=None):
     if name=='pubg_uc': return uc_page()
-    uc_match=re.fullmatch(r'ucpack:(\d{1,5})',name)
-    if uc_match: return uc_page(int(uc_match[1]))
+    if name.startswith('ucpack:'): return uc_page()
+    uc_match=re.fullmatch(r'ucsku:([A-Fa-f0-9-]{36})',name)
+    if uc_match: return uc_page(uc_match[1])
     if name=='trader': return trader_menu(user_id,owner)
     if name=='trader_market': return trader_market()
     if name in ('trader_wallet','trader_inventory'): return trader_private(name,user_id,owner)
