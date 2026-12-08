@@ -9,6 +9,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import premium
 
 ROOT='https://starprice.net'
 SOURCE=ROOT+'/gifts'
@@ -122,6 +123,17 @@ def official_preview(item,send):
         except Exception: pass
     return None
 
+def request_button(item):
+    contact = premium.support()
+    if not contact:
+        return None
+    draft = ('Salom! '+item['name']+' NFT kolleksiyasidan xarid qilmoqchiman. '
+             'Iltimos, aniq NFT havolasi, mavjudligi va yakuniy narxini tasdiqlang. '
+             'Hozircha to‘lov qilmaganman.')
+    url='https://t.me/'+contact[1:]+'?'+urllib.parse.urlencode({'text':draft},quote_via=urllib.parse.quote)
+    return {'text':'📩 Bepul xarid so‘rovi','url':url}
+
+
 def card(chat_id,send,slug):
     try:
         item=next((x for x in catalog() if x['slug']==slug),None)
@@ -133,6 +145,10 @@ def card(chat_id,send,slug):
     rows=[[{'text':'🔎 Kolleksiya va modellar','url':ROOT+'/gifts/'+slug}],
           [{'text':'🛒 Starsga xarid qilish yo‘riqnomasi','callback_data':'resalebuy'}],
           [{'text':'⬅️ Stars RESALE','callback_data':'resale:0'}],[back()]]
+    request=request_button(item)
+    if request:
+        rows.insert(0,[request])
+        text+='\n\nXarid so‘rovini sotuvchiga yuborishingiz mumkin. Bu bepul, avtomatik xarid yoki to‘lov emas.'
     markup={'inline_keyboard':rows}
     if item['image']:
         try:
