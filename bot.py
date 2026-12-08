@@ -20,6 +20,7 @@ def screen(text, rows=None):
     return text, {'inline_keyboard': rows or [[{'text':'⬅️ Asosiy menyu','callback_data':'services'}]]}
 
 MAIN_KEYS = [
+    ['🛍 Fragment Market'],
     ['📋 Buyurtmalar', '👤 Mening profilim'],
     ['💳 Hisob to‘ldirish'],
     ['⭐ Premium', '🌟 Stars'],
@@ -27,7 +28,7 @@ MAIN_KEYS = [
     ['📣 SMM xizmatlari', '📢 Kanalimiz'],
     ['📚 Qo‘llanma', '☎️ Murojaat'],
 ]
-KEY_VIEWS = dict(zip(sum(MAIN_KEYS, []), ['orders','account','billing','premium','stars','gift','nft','smm','channel','guide','support']))
+KEY_VIEWS = dict(zip(sum(MAIN_KEYS, []), ['fragment','orders','account','billing','premium','stars','gift','nft','smm','channel','guide','support']))
 
 def role_for(user_id, owner=None):
     """Explicit numeric allowlist; no username-based or self-granted roles."""
@@ -279,6 +280,197 @@ def portals_quote_page():
 assert nft_quote_stars(Decimal('10'), Decimal('1'), Decimal('10'), Decimal('0.05'), Decimal('0.013')) == 880
 
 
+# Unified Fragment-style storefront. The third-party adapter is quote-only.
+# No /buy endpoints, payment collection, wallet seed, or transfer are used here.
+_fragment_pending = OrderedDict()
+_fragment_lock = threading.Lock()
+_fragment_api_lock = threading.Lock()
+_fragment_last_request = 0.0
+_FRAGMENT_ROOT = 'https://starsapi.uz'
+_FRAGMENT_REFERENCE_PREMIUM = {3:Decimal('11.99'), 6:Decimal('15.99'), 12:Decimal('28.99')}
+
+
+def fragment_key():
+    key = os.getenv('FRAGMENT_PROVIDER_API_KEY', '').strip()
+    return key if 0 < len(key) <= 512 and re.fullmatch(r'[!-~]+', key) else ''
+
+
+def fragment_price(cost_usd):
+    markup = premium.markup_percent()
+    if markup is None:
+        raise ValueError('Invalid markup')
+    reward = nft_decimal(os.getenv('FRAGMENT_NET_USD_PER_STAR','0.013'), Decimal('0.001'), Decimal('0.1'))
+    gas = nft_decimal(os.getenv('FRAGMENT_GAS_RESERVE_USD','0.10'), Decimal(0), Decimal(10))
+    return int(((cost_usd + gas) * (100 + Decimal(markup)) / 100 / reward).to_integral_value(rounding=ROUND_CEILING))
+
+
+def fragment_back():
+    return [{'text':'⬅️ Fragment Market','callback_data':'fragment'}]
+
+
+def fragment_menu():
+    try:
+        prices = {m:fragment_price(p * Decimal('1.02')) for m,p in _FRAGMENT_REFERENCE_PREMIUM.items()}
+        line = '\n'.join(f'⭐ Premium {m} oy: ≈ {p:,} ⭐' for m,p in prices.items())
+    except Exception:
+        line = 'Narxlar sozlamasi tekshiruvda.'
+    title = ('🛍 FRAGMENT MARKET\n━━━━━━━━━━━━━━\n'
+             'Premium • Stars • Gift • NFT • Username\n'
+             + line + '\n\n'
+             'Premium narxlari — 2026-yil noyabrdagi ochiq ma’lumotga asoslangan taxmin; '
+             'yakuniy narx provayderdan olinadi. Ustama va komissiya hisobga olinadi.\n'
+             'Avtomatik provayder savdosi hali ochilmagan. To‘lov olinmaydi.')
+    rows = [[{'text':f'⭐ Premium {m} oy','callback_data':f'fragselect:premium:{m}'} for m in (3,6,12)],
+            [{'text':'🌟 Stars xaridi','callback_data':'fragment_stars'},{'text':'🎁 Gift','callback_data':'gift'}],
+            [{'text':'💎 NFT market','callback_data':'nft'},{'text':'🧮 NFT narxi','callback_data':'portals_quotes'}],
+            [{'text':'🏷 Kolleksion username','callback_data':'fragment_names'}],
+            [{'text':'📣 Reklama / boshqa xizmatlar','callback_data':'fragment_other'}],
+            [{'text':'📋 Buyurtmalarim','callback_data':'orders'},{'text':'👤 Profil','callback_data':'account'}],
+            [{'text':'⬅️ Asosiy menyu','callback_data':'services'}]]
+    return screen(title, rows)
+
+
+def fragment_stars_page():
+    rows = [[{'text':f'{n:,} ⭐','callback_data':f'fragselect:stars:{n}'} for n in group]
+            for group in ((50,100,250),(500,1000,2500),(5000,10000))]
+    rows.append([{'text':'✍️ Boshqa miqdor','callback_data':'fragselect:stars:0'}])
+    rows.append(fragment_back())
+    return screen('🌟 Stars xaridi\n\nMiqdorni tanlang, keyin qabul qiluvchining @username’ini kiriting. '
+                  'Provayder narxi, komissiya va ustama asosida hisoblanadi. Hozir bu narx hisoblash rejimi; to‘lov olinmaydi.',rows)
+
+
+def fragment_names_page():
+    return screen('🏷 Kolleksion username\n\n/fragname @username — Fragmentdagi username sahifasini ochish. '
+                  'Oddiy username sotuvda bo‘lmasligi mumkin. Aniq egalik va narx rasmiy bozor orqali tekshiriladi. '
+                  'Bu mahsulot uchun avtomatik provayder ulanmagan; to‘lov olinmaydi.',
+                  [[{'text':'Fragment username katalogi','url':'https://fragment.com'}],fragment_back()])
+
+
+def fragment_other_page():
+    return screen('📣 Fragment boshqa xizmatlari\n\nTelegram Ads va boshqa rasmiy Fragment xizmatlari. '
+                  'Bu bot orqali ularning avtomatik xaridi yoki to‘lovi ochilmagan.',
+                  [[{'text':'Rasmiy Fragment','url':'https://fragment.com'}],
+                   [{'text':'Telegram Ads','url':'https://ads.telegram.org'}],fragment_back()])
+
+
+def fragment_api(path, payload, key):
+    global _fragment_last_request
+    # Explicitly restrict the adapter to non-spending methods.
+    if path not in ('/premium/pricing','/stars/pricing') and not path.startswith('/searchUser?username='):
+        raise ValueError('Disallowed provider method')
+    with _fragment_api_lock:
+        if time.monotonic()-_fragment_last_request < 0.55:
+            time.sleep(max(0,0.55-(time.monotonic()-_fragment_last_request)))
+        _fragment_last_request=time.monotonic()
+        req=urllib.request.Request(_FRAGMENT_ROOT+path,
+            data=json.dumps(payload).encode() if payload is not None else b'',
+            headers={'X-API-Key':key,'Content-Type':'application/json','Accept':'application/json'},
+            method='POST')
+        with urllib.request.build_opener(_PortalsNoRedirect()).open(req,timeout=5) as resp:
+            data=resp.read(256001)
+    if len(data)>256000:
+        raise ValueError('Provider response too large')
+    data=json.loads(data)
+    if not isinstance(data,dict) or data.get('ok') is not True or not isinstance(data.get('result'),dict):
+        raise ValueError('Provider result not confirmed')
+    return data['result']
+
+
+def fragment_valid_username(value):
+    return value.lstrip('@') if isinstance(value,str) and re.fullmatch(r'@?[A-Za-z][A-Za-z0-9_]{2,31}',value) else None
+
+
+def fragment_quote_page(product, amount, recipient):
+    username=fragment_valid_username(recipient)
+    if not username or type(amount) is not int or not ((product=='premium' and amount in (3,6,12)) or (product=='stars' and 50<=amount<=100000)):
+        return screen('Username yoki miqdor noto‘g‘ri. /fragpremium 3 @username yoki /fragstars 100 @username shaklida yozing.',[fragment_back()])
+    title=f'{"⭐ Premium — "+str(amount)+" oy" if product=="premium" else "🌟 "+str(amount)+" Stars"}\nQabul qiluvchi: @{username}\n'
+    key=fragment_key()
+    if not key:
+        try:
+            estimate=(_FRAGMENT_REFERENCE_PREMIUM[amount] if product=='premium' else Decimal(amount)*Decimal('0.015'))*Decimal('1.02')
+            quote=fragment_price(estimate)
+            title+=f'\nTaxminiy narx: {quote:,} ⭐\n2026-yil noyabrdagi namuna kursi, 2% provayder haqi va sozlangan ustama asosida. Bu joriy narx emas.'
+        except Exception:
+            title+='\nTaxminiy narx hisoblanmadi.'
+        return screen(title+'\n\nProvayder API kaliti ulanmagan. Username tekshirilmagan. To‘lov va yetkazish faol emas.',[fragment_back()])
+    try:
+        person=fragment_api('/searchUser?username='+urllib.parse.quote(username,safe=''),None,key)
+        actual=person.get('username')
+        if not isinstance(actual,str) or actual.lstrip('@').lower()!=username.lower():
+            raise ValueError('Recipient not confirmed')
+        if product=='premium' and person.get('is_premium') is not False:
+            return screen(title+'\nQabul qiluvchida Premium mavjud yoki holati tasdiqlanmadi. To‘lov olinmaydi.',[fragment_back()])
+        field='months' if product=='premium' else 'amount'
+        result=fragment_api('/'+product+'/pricing',{field:amount},key)
+        if type(result.get(field)) is not int or result[field]!=amount or not isinstance(result.get('total'),dict):
+            raise ValueError('Quote product mismatch')
+        total=nft_decimal(result['total'].get('usd'),Decimal('0.000001'),Decimal(1000000))
+        quote=fragment_price(total)
+        return screen(title+f'\nProvayder tannarxi: {total} USD (gazsiz)\n'
+                      f'Sozlangan ustama: {premium.markup_percent()}%\n'
+                      f'Hisoblangan sotuv narxi: {quote:,} ⭐\n'
+                      '\nQabul qiluvchi va joriy narx tekshirildi. Kurs va gaz xarajati o‘zgarishi mumkin. '
+                      'Haqiqiy to‘lov va avtomatik yetkazish hali faol emas.',[fragment_back()])
+    except Exception:
+        return screen(title+'\nProvayder narxi yoki username tasdiqlanmadi. To‘lov olinmaydi.',[fragment_back()])
+
+
+def fragment_prompt(chat_id,uid,product,amount,send):
+    if not ((product=='premium' and amount in (3,6,12)) or (product=='stars' and (amount==0 or 50<=amount<=100000))):
+        return
+    prompt=('Miqdor va username yozing: 100 @username' if amount==0 else
+            f'{"Premium "+str(amount)+" oy" if product=="premium" else str(amount)+" Stars"} — qabul qiluvchi @username’ini yozing.')
+    prompt+='\nOchiq username provayder orqali tekshirilishi mumkin. Bu bepul narx so‘rovi; pul olinmaydi.'
+    message=send('sendMessage',{'chat_id':chat_id,'text':prompt,'reply_markup':{'force_reply':True,'selective':True,'input_field_placeholder':'@username'}})
+    mid=message.get('message_id') if isinstance(message,dict) else None
+    if type(mid) is int:
+        with _fragment_lock:
+            _fragment_pending[uid]=(time.monotonic()+300,product,amount,mid)
+            _fragment_pending.move_to_end(uid)
+            while len(_fragment_pending)>512: _fragment_pending.popitem(last=False)
+
+
+def fragment_reply(uid,msg):
+    with _fragment_lock:
+        pending=_fragment_pending.get(uid)
+        if not pending:
+            return None
+        expiry,product,amount,mid=pending
+        if expiry<time.monotonic():
+            _fragment_pending.pop(uid,None)
+            return None
+        if (msg.get('reply_to_message') or {}).get('message_id')!=mid:
+            return None
+        _fragment_pending.pop(uid,None)
+    parts=msg['text'].strip().split()
+    if amount==0 and len(parts)==2 and re.fullmatch(r'[0-9]{1,6}',parts[0]):
+        amount=int(parts[0])
+        recipient=parts[1]
+    elif amount and len(parts)==1:
+        recipient=parts[0]
+    else:
+        recipient=''
+    return fragment_quote_page(product,amount,recipient)
+
+
+def fragment_command(command,text):
+    parts=text.strip().split()
+    if command=='/fragname':
+        username=fragment_valid_username(parts[1]) if len(parts)==2 else None
+        if not username:
+            return fragment_names_page()
+        return screen(f'🏷 @{username}\nFragmentdagi mavjudlik va narx tasdiqlanmagan. To‘lov olinmaydi.',
+                      [[{'text':'Rasmiy username sahifasi','url':'https://fragment.com/username/'+username}],fragment_back()])
+    if len(parts)!=3 or not re.fullmatch(r'[0-9]{1,6}',parts[1]):
+        return screen('Misol: /fragpremium 3 @username\n/fragstars 100 @username\nUsername narx so‘rovi uchun provayderga uzatilishi mumkin. To‘lov olinmaydi.',[fragment_back()])
+    return fragment_quote_page('premium' if command=='/fragpremium' else 'stars',int(parts[1]),parts[2])
+
+
+assert fragment_valid_username('@example_user') == 'example_user'
+assert fragment_valid_username('https://bad.example') is None
+
+
 def nft_page():
     return screen('🎁 Gift va NFT market\n\nTelegramdagi barcha mavjud Giftlar Stars narxida. NFTga yangilanadigan Giftlar alohida. Noyob tayyor NFTlar TON bozoridan olinadi; ularning narxi TONda, xarid rasmiy sahifada tekshiriladi.',
         [[{'text':'🎁 Barcha Stars Giftlar','callback_data':'gpage:0:0'}],
@@ -355,6 +547,10 @@ def public_collectibles(user_id,send):
     return screen('\n\n'.join(text),rows)
 
 def view(name,chat_id,user_id,owner=None,identity=None):
+    if name=='fragment': return fragment_menu()
+    if name in ('fragment_stars','stars'): return fragment_stars_page()
+    if name=='fragment_names': return fragment_names_page()
+    if name=='fragment_other': return fragment_other_page()
     if name=='admin': return profile_page(user_id,owner,admin_only=True,identity=identity)
     if name in ('nft','gift'): return nft_page()
     if name=='portals_quotes': return portals_quote_page()
@@ -557,6 +753,10 @@ def handle(update,send,owner=None):
             if markup: payload['reply_markup']=markup
             send('sendMessage',payload)
             return
+        fragment_pick=re.fullmatch(r'fragselect:(premium|stars):(\d{1,6})',value)
+        if fragment_pick:
+            fragment_prompt(chat['id'],user_id,fragment_pick[1],int(fragment_pick[2]),send)
+            return
         if value=='check_subscription':
             try:
                 send('editMessageText',{'chat_id':chat['id'],'message_id':msg['message_id'],'text':'✅ Obuna tasdiqlandi.'})
@@ -653,6 +853,16 @@ def handle(update,send,owner=None):
         send('sendMessage',{'chat_id':chat['id'],'text':f'🆔 Sizning Telegram ID: {user_id}'})
         return
     if command not in ('/paysupport','/terms') and not subscription_gate(chat['id'],user_id,send,owner=owner): return
+    if command in ('/fragpremium','/fragstars','/fragname'):
+        text,markup=fragment_command(command,msg['text'])
+        send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
+        return
+    if not command.startswith('/'):
+        quoted=fragment_reply(user_id,msg)
+        if quoted is not None:
+            text,markup=quoted
+            send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
+            return
     if command in ('/business','/mycollectibles','/paymentstatus','/nftinfo'):
         if command=='/business':
             text,markup=business_shop.status(user_id,send),None
@@ -674,7 +884,7 @@ def handle(update,send,owner=None):
         else:
             send('sendMessage',{'chat_id':chat['id'],'text':premium.TERMS})
         return
-    screens={'/admin':'admin','/profile':'account','/orders':'orders','/account':'account','/help':'guide','/support':'support','/premium':'premium','/stars':'stars','/gift':'gift','/nft':'nft','/smm':'smm','/channel':'channel'}
+    screens={'/fragment':'fragment','/admin':'admin','/profile':'account','/orders':'orders','/account':'account','/help':'guide','/support':'support','/premium':'premium','/stars':'stars','/gift':'gift','/nft':'nft','/smm':'smm','/channel':'channel'}
     selection='admin' if msg['text'].strip()=='🛡 Admin profil' else ('account' if msg['text'].strip()=='👤 Mening hisobim' else KEY_VIEWS.get(msg['text'].strip(),screens.get(command,'services')))
     if selection=='services':
         send_menu(chat['id'],user_id,send,owner)
