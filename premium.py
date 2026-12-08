@@ -139,7 +139,7 @@ def back():
 
 def page():
     price=prices()
-    rows=[[{'text':'1 oy — API mavjud emas','callback_data':'premium_plan:1'}]]
+    rows=[[{'text':'1 oy — rasmiy xarid','callback_data':'premium_plan:1'}]]
     rows += [[{'text':f'{m} oy — {p} ⭐','callback_data':f'premium_plan:{m}'}] for m,p in price.items()]
     rows.append(back())
     text='⭐ Telegram Premium\n\nObuna muddatini tanlang:'
@@ -152,7 +152,7 @@ def page():
 def plan(months):
     rows=[[{'text':'⬅️ Premium','callback_data':'premium'}],back()]
     if months==1:
-        return ('⭐ 1 oylik Premium\n\nTelegramning rasmiy bot API’si 1 oylik Premium yuborishni qo‘llamaydi. Hozir bu xizmat sotilmaydi va to‘lov olinmaydi.',{'inline_keyboard':rows})
+        return ('⭐ 1 oylik Premium\n\nBot orqali avtomatik yuborish mavjud emas. Telegram sozlamalaridagi Telegram Premium bo‘limidan o‘zingiz uchun obuna xarid qilishingiz mumkin. Bu bot 1 oy uchun pul olmaydi.',{'inline_keyboard':[[{'text':'Rasmiy PremiumBot','url':'https://t.me/PremiumBot'}]]+rows})
     price=prices()
     if months not in price:
         return page()
