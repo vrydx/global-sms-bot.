@@ -144,7 +144,7 @@ def page():
     rows.append(back())
     text='⭐ Telegram Premium\n\nObuna muddatini tanlang:'
     if not enabled():
-        text+='\n\nNarxlar rejalashtirilgan. To‘lov hozircha faol emas.'
+        text+='\n\nBuyurtma so‘rovi bepul. To‘lov hozircha faol emas.'
     elif os.getenv('SHOP_PILOT_ONLY','1')=='1':
         text+='\n\nSinov savdosi faqat tasdiqlangan sinovchi uchun. /paymentstatus orqali holatni tekshiring.'
     return text,{'inline_keyboard':rows}
@@ -159,7 +159,7 @@ def plan(months):
     p=price[months]
     text=f'⭐ Premium — {months} oy\nNarx: {p} ⭐'
     if not enabled():
-        return (text+'\n\nO‘zingiz uchun Premium.\nTo‘lov tizimi hali faol emas. Hozir pul yubormang.',{'inline_keyboard':rows})
+        return (text+'\n\nTo‘lov hali faol emas. Pul yubormang. Bepul so‘rov qoldirishingiz mumkin.',{'inline_keyboard':[[{'text':'📋 Bepul buyurtma so‘rovi','callback_data':f'prequest:{months}'}]]+rows})
     return (text+'\n\n'+TERMS+'\n\nDavom etish orqali shartlarga rozilik bildirasiz.',
         {'inline_keyboard':[[{'text':'✅ Roziman, to‘lovga o‘tish','callback_data':f'premium_invoice:{months}:{p}'}]]+rows})
 
@@ -192,6 +192,32 @@ def payment_status(uid,send):
         status='Haqiqiy to‘lovlar yopiq.'
     return ('💳 To‘lov holati\n\n'+health+'\nBot zaxirasi: '+balance_text+'\n'+status+
             '\n\nHaqiqiy xarid va yetkazish hali sinovdan o‘tmagan. Shaxsiy Stars balansingiz bot balansidan farq qiladi.')
+
+def request_order(chat_id,uid,send,months=0,gid=None,upgrade=False):
+    if chat_id!=uid or not bridge_configured():
+        return send('sendMessage',{'chat_id':chat_id,'text':'Buyurtmani saqlash hozircha mavjud emas. /paysupport.'})
+    try:
+        if months in COSTS and gid is None:
+            kind='premium'
+            cost=COSTS[months]
+            price=prices()[months]
+        elif months==0 and gid:
+            kind='gift'
+            item=gift_catalog(send,upgrade).get(gid)
+            if not item:
+                return send('sendMessage',{'chat_id':chat_id,'text':'Sovg‘a hozir mavjud emas. Katalogni yangilang.'})
+            cost=item[0]
+            price=sale_price(cost)
+        else:
+            return
+        oid=kind+':'+secrets.token_urlsafe(24)
+        result=bridge('request',id=oid,uid=uid,kind=kind,months=months,price=price,cost=cost,gift_id=gid,upgrade=int(upgrade))
+        if result.get('ok') is not True:
+            return send('sendMessage',{'chat_id':chat_id,'text':'Buyurtma saqlanmadi yoki kunlik limit tugadi. Pul olinmadi.'})
+        text=('Sizning avvalgi so‘rovingiz saqlangan.' if result.get('existing') else '✅ Buyurtma so‘rovi saqlandi.')
+        return send('sendMessage',{'chat_id':chat_id,'text':text+'\nTaxminiy narx: '+str(price)+' ⭐\nPul olinmadi. Bu to‘lov emas va narx yoki yetkazish kafolati emas.\n/orders — so‘rovlarim.'})
+    except Exception:
+        return send('sendMessage',{'chat_id':chat_id,'text':'Buyurtma bazasida vaqtinchalik xato. Pul olinmadi. /paysupport.'})
 
 def invoice(chat_id,uid,months,price,send):
     if chat_id!=uid or not enabled() or not pilot_allowed(uid) or prices().get(months)!=price:
@@ -257,14 +283,14 @@ def gift_page(send,upgrade=False,page=0):
         return title+'\n\nTelegram katalogini olish imkoni bo‘lmadi. Keyinroq qayta urinib ko‘ring.',{'inline_keyboard':[back()]}
 
 def gift_plan(send,gid,upgrade):
-    if not enabled():
-        return gift_page(send,upgrade)
     item=gift_catalog(send,upgrade).get(gid)
     if not item:
         return gift_page(send,upgrade)
     cost,label,_=item
     price=sale_price(cost)
     title='Yangilash huquqli sovg‘a' if upgrade else 'Telegram Gift'
+    if not enabled():
+        return (f'{label} {title}\nTaxminiy narx: {price} ⭐\n\nTo‘lov faol emas. Bepul so‘rov qoldirishingiz mumkin. Aniq NFT yoki yetkazish kafolatlanmaydi.',{'inline_keyboard':[[{'text':'📋 Bepul buyurtma so‘rovi','callback_data':f'grequest:{int(upgrade)}:{gid}'}],[{'text':'⬅️ Sovg‘alar','callback_data':'nft' if upgrade else 'gift'}]]})
     return (f'{label} {title}\nNarx: {price} ⭐\n\n'+TERMS+
         ('\nKolleksion yangilashni oluvchi bajaradi; aniq NFT kafolatlanmaydi.' if upgrade else '')+
         '\n\nDavom etish orqali shartlarga rozilik bildirasiz.',
@@ -407,7 +433,7 @@ def orders(uid):
                 records=db.execute('SELECT months,price,state,kind,upgrade FROM orders WHERE uid=? ORDER BY created DESC LIMIT 10',(uid,)).fetchall()
     except Exception:
         return '📋 Buyurtmalar bazasi vaqtincha mavjud emas. /paysupport orqali murojaat qiling.'
-    labels={'new':'To‘lov kutilmoqda','approved':'To‘lov tasdig‘i kutilmoqda','delivering':'Tekshiruvda','fulfilled':'Bajarildi','review':'Tekshiruvda'}
+    labels={'requested':'Bepul so‘rov — to‘lanmagan','new':'To‘lov kutilmoqda','approved':'To‘lov tasdig‘i kutilmoqda','delivering':'Tekshiruvda','fulfilled':'Bajarildi','review':'Tekshiruvda'}
     return '📋 Raqamli xizmatlar buyurtmalari\n\n'+('\n'.join(f"{('Kolleksion yangilashli Gift' if r['upgrade'] else 'Gift') if r['kind']=='gift' else str(r['months'])+' oy Premium'} — {r['price']} ⭐ — {labels.get(r['state'],r['state'])}" for r in records) or 'Buyurtma yo‘q.')
 
 def support_text():
