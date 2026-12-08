@@ -95,7 +95,34 @@ def run():
         count=len(record)
         premium.invoice(42,42,3,1100,fake_api)
         require(len(record)==count)
-    return 'PASS: simulated pricing, insufficient funds, pilot authorization, XTR checkout, duplicate receipt, failed Gift review and pay-first refund'
+    # Provider storefront regression: test only with synthetic catalog fixtures.
+    import bot
+    from decimal import Decimal
+    sku='00000000-0000-4000-8000-000000000001'
+    other='00000000-0000-4000-8000-000000000002'
+    missing='00000000-0000-4000-8000-000000000003'
+    catalog={'brands':[{'slug':'telegram-stars','name':'Telegram Stars','products':[{'skus':[
+        {'sku_id':sku,'name':'100 Stars','kind':'fixed','stock':1,'price_usd':'2.00'},
+        {'sku_id':missing,'name':'Unavailable','kind':'fixed','stock':0,'price_usd':'2.00'}]}]},
+        {'slug':'pubg-mobile','name':'PUBG Mobile','products':[{'skus':[
+        {'sku_id':other,'name':'UC units','kind':'unit','stock':1,'unit_price_usd':'0.02','min_qty':60},
+        {'sku_id':other,'name':'Duplicate','kind':'fixed','stock':1,'price_usd':'9.00'}]}]}]}
+    parsed=bot.yupay_catalog(catalog)
+    require(len(parsed)==2)
+    require(sum(len(entry[2]) for entry in parsed.values())==2)
+    require(next(entry[2][0][2] for entry in parsed.values() if entry[1]=='telegram-stars')==Decimal('2.00'))
+    require(next(entry[2][0][2] for entry in parsed.values() if entry[1]=='pubg-mobile')==Decimal('1.20'))
+    require(bot.yupay_catalog({'data':catalog})==parsed)
+    require(bot.usd_sale_quote(Decimal('2.00'),10)==Decimal('2.20'))
+    require(bot.uzs_display(Decimal('2.20'),Decimal('12500'))=='27 500 so‘m')
+    require(bot.fragment_valid_username('@example_user')=='example_user')
+    require(bot.fragment_valid_username('https://bad.example') is None)
+    with patch.object(bot,'fragment_key',return_value=''),patch.object(bot,'fragment_api',side_effect=AssertionError('Unexpected provider call')):
+        title,markup=bot.fragment_quote_page('stars',100,'@example_user')
+        require('pul olinmaydi' in title)
+        title,markup=bot.fragment_quote_page('stars',1,'@example_user')
+        require('noto‘g‘ri' in title)
+    return 'PASS: simulated pricing, insufficient funds, pilot authorization, XTR checkout, duplicate receipt, failed Gift review and pay-first refund; provider catalog, stock filtering, duplicate SKU, UZS markup and safe Stars quotes'
 
 if __name__=='__main__':
     print(run())
