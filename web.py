@@ -1,0 +1,75 @@
+"""HTTPS webhook entry point for the country directory bot."""
+import hmac
+import json
+import os
+import re
+import secrets
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse
+import bot
+
+def main():
+    token = os.environ.get('TELEGRAM_BOT_TOKEN','').strip()
+    if token and not re.fullmatch(r'\d+:[A-Za-z0-9_-]+',token):
+        raise SystemExit('Invalid TELEGRAM_BOT_TOKEN.')
+    base = (os.environ.get('PUBLIC_BASE_URL') or os.environ.get('RENDER_EXTERNAL_URL') or '').rstrip('/')
+    secret = os.environ.get('TELEGRAM_WEBHOOK_SECRET') or secrets.token_urlsafe(32)
+    if not re.fullmatch(r'[A-Za-z0-9_-]{1,256}',secret):
+        raise SystemExit('Invalid TELEGRAM_WEBHOOK_SECRET.')
+    owner_raw = os.environ.get('TELEGRAM_OWNER_ID','').strip()
+    if owner_raw and not owner_raw.isdecimal():
+        raise SystemExit('TELEGRAM_OWNER_ID must be numeric.')
+    owner = int(owner_raw) if owner_raw else None
+
+    def send(method,payload=None):
+        return bot.request(token,method,payload)
+
+    class Handler(BaseHTTPRequestHandler):
+        def reply(self,status,body=b''):
+            self.send_response(status)
+            self.send_header('Content-Type','text/plain; charset=utf-8')
+            self.send_header('Content-Length',str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        def log_message(self,fmt,*args):
+            pass
+        def do_GET(self):
+            if self.path in ('/','/healthz'):
+                self.reply(200,b'Country directory service running.\n' if token else b'Service running. Bot token not configured.\n')
+            else: self.reply(404)
+        def do_POST(self):
+            if self.path!='/telegram': return self.reply(404)
+            if not token: return self.reply(503)
+            supplied=self.headers.get('X-Telegram-Bot-Api-Secret-Token','')
+            if not hmac.compare_digest(supplied.encode(),secret.encode()):
+                return self.reply(403)
+            try:
+                n=int(self.headers.get('Content-Length','0'))
+                if not 0<n<=1048576: return self.reply(400)
+                update=json.loads(self.rfile.read(n))
+                if not isinstance(update,dict): return self.reply(400)
+                bot.handle(update,send,owner)
+            except (ValueError,KeyError,TypeError):
+                return self.reply(400)
+            except bot.TelegramError:
+                return self.reply(502)
+            self.reply(200,b'ok')
+
+    server=ThreadingHTTPServer(('0.0.0.0',int(os.environ.get('PORT','8000'))),Handler)
+    try:
+        if token:
+            if urlparse(base).scheme!='https' or not urlparse(base).netloc:
+                raise SystemExit('Set PUBLIC_BASE_URL to your HTTPS service URL.')
+            identity=send('getMe')
+            send('setWebhook',{'url':base+'/telegram','secret_token':secret,'allowed_updates':['message','callback_query']})
+            print('Webhook configured for @'+identity.get('username','bot'),flush=True)
+        else:
+            print('Waiting for a new TELEGRAM_BOT_TOKEN in environment.',flush=True)
+        server.serve_forever()
+    except bot.TelegramError as error:
+        raise SystemExit(str(error)) from None
+    finally:
+        server.server_close()
+
+if __name__=='__main__':
+    main()
