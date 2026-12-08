@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: global-sms-directory
+    runtime: python
+    repo: https://github.com/vrydx/global-sms-bot.
+    branch: main
+    region: frankfurt
+    plan: 0.5c-512mb
+    numInstances: 1
+    buildCommand: python -m py_compile bot.py web.py premium.py sms_test.py
+    startCommand: python web.py
+    healthCheckPath: /healthz
+    disk:
+      name: shop-orders
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: PREMIUM_DATA_DIR
+        value: /var/data
+      - key: PREMIUM_SALES_ENABLED
+        value: '0'
+      - key: SHOP_MARKUP_PERCENT
+        value: '10'
