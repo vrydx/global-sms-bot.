@@ -17,7 +17,7 @@ def screen(text, rows=None):
     return text, {'inline_keyboard': rows or [[{'text':'⬅️ Asosiy menyu','callback_data':'services'}]]}
 
 MAIN_KEYS = [
-    ['📋 Buyurtmalar', '👤 Mening hisobim'],
+    ['📋 Buyurtmalar', '👤 Mening profilim'],
     ['💳 Hisob to‘ldirish'],
     ['⭐ Premium', '🌟 Stars'],
     ['🎁 Gift', '💎 NFT'],
@@ -40,21 +40,32 @@ def role_for(user_id, owner=None):
     return 'user'
 
 
-def profile_page(user_id, owner=None, admin_only=False):
+def profile_page(user_id, owner=None, admin_only=False, identity=None):
     role = role_for(user_id, owner)
     if admin_only and role == 'user':
         return screen('🔒 Admin profiliga ruxsat yo‘q.')
     labels = {'owner': '👑 Egasi', 'admin': '🛡 Administrator', 'user': '👤 Mijoz'}
+    identity = identity if isinstance(identity, dict) and identity.get('id') == user_id else {}
+    name = ' '.join(str(identity.get(k) or '') for k in ('first_name','last_name')).strip()
+    name = ' '.join(name.split())[:128]
+    username = identity.get('username')
+    username = '@'+username if isinstance(username,str) and re.fullmatch(r'[A-Za-z0-9_]{1,32}',username) else '—'
+    text = ('🛡 Maxsus admin profili' if admin_only else '👤 Mening profilim') + '\n━━━━━━━━━━━━━━'
+    text += f'\nIsm: {name or "—"}\nUsername: {username}\n🆔 Telegram ID: {user_id}\nLavozim: {labels[role]}'
     rows = [[{'text':'📋 Mening buyurtmalarim','callback_data':'orders'}],
-            [{'text':'🔗 Business ulanishi','callback_data':'business_status'}]]
-    text = f'👤 Mening profilim\n━━━━━━━━━━━━━━\n🆔 Telegram ID: {user_id}\nLavozim: {labels[role]}'
-    if role != 'user':
-        text = f'🛡 Maxsus admin profili\n━━━━━━━━━━━━━━\n🆔 Telegram ID: {user_id}\nLavozim: {labels[role]}'
-        text += '\n\n🔒 Hozirgi vakolat: profil va holatni ko‘rish. Pul o‘tkazish yoki NFT xaridi ruxsati berilmagan.'
+            [{'text':'💎 Ochiq NFTlarim','callback_data':'my_public_gifts'}]]
+    if admin_only:
+        text += '\n\nBusiness ulanishi shart emas. Hozirgi vakolat: holatni ko‘rish; pul yoki NFT o‘tkazilmaydi.'
         rows.insert(0,[{'text':'💳 Savdo holati','callback_data':'admin_health'}])
+        rows.append([{'text':'🔗 Business (ixtiyoriy)','callback_data':'business_status'}])
         rows.append([{'text':'💎 Business NFTlarim','callback_data':'admin_collectibles'}])
+        rows.append([{'text':'👤 Shaxsiy profil','callback_data':'account'}])
         if role == 'owner':
-            text += '\n\nYangi admin uchun uning /id raqamini serverning admin ro‘yxatiga qo‘shing.'
+            text += '\n\nAdmin huquqi serverdagi tasdiqlangan Telegram ID ro‘yxati orqali beriladi.'
+    else:
+        text += '\n\nBu bot ichidagi shaxsiy profil. Telegram Business yoki Premium shart emas.'
+        if role != 'user':
+            rows.append([{'text':'🛡 Admin profil','callback_data':'admin'}])
     rows.append([{'text':'⬅️ Asosiy menyu','callback_data':'services'}])
     return screen(text, rows)
 
@@ -199,8 +210,8 @@ def public_collectibles(user_id,send):
     rows.append([{'text':'⬅️ NFT','callback_data':'nft'}])
     return screen('\n\n'.join(text),rows)
 
-def view(name,chat_id,user_id,owner=None):
-    if name=='admin': return profile_page(user_id,owner,admin_only=True)
+def view(name,chat_id,user_id,owner=None,identity=None):
+    if name=='admin': return profile_page(user_id,owner,admin_only=True,identity=identity)
     if name in ('nft','gift'): return nft_page()
     if name=='tonmarket': return ton_market.menu()
     if name=='tonrent': return ton_market.rent()
@@ -225,7 +236,7 @@ def view(name,chat_id,user_id,owner=None):
         return screen('💳 To‘lovlar\n\nPremium va Gift buyurtmalari Telegram Stars (XTR) orqali to‘lanadi. Savdo: '+status+'.\nUzum yoki Visa kartasiga to‘g‘ridan-to‘g‘ri pul yubormang. Alohida bot balansi mavjud emas.',
             [[{'text':'💫 Stars balansini ochish','url':'tg://stars'}],[{'text':'📋 Buyurtmalar','callback_data':'orders'}],[{'text':'⬅️ Asosiy menyu','callback_data':'services'}]])
     if name=='account':
-        return profile_page(user_id,owner)
+        return profile_page(user_id,owner,identity=identity)
     if name=='guide':
         return screen('📚 Qo‘llanma\n\nPremium, Gift yoki boshqa xizmatni menyudan tanlang. To‘lov holatini /paymentstatus, buyurtmalarni /orders orqali tekshiring. Yordam: /paysupport.',[[{'text':'⬅️ Asosiy menyu','callback_data':'services'}]])
     return main_menu(user_id,owner)
@@ -476,7 +487,7 @@ def handle(update,send,owner=None):
         if value in ('services','servers','backup','private_sms','private_status','private_test','demo_otp') or value.startswith(('regions:','region:')):
             send_menu(chat['id'],user_id,send,owner)
             return
-        text,markup=view(value,chat['id'],user_id,owner)
+        text,markup=view(value,chat['id'],user_id,owner,callback.get('from'))
         if 'inline_keyboard' in markup and msg.get('message_id'):
             try:
                 send('editMessageText',{'chat_id':chat['id'],'message_id':msg['message_id'],'text':text,'reply_markup':markup})
@@ -519,7 +530,7 @@ def handle(update,send,owner=None):
             send('sendMessage',{'chat_id':chat['id'],'text':premium.TERMS})
         return
     screens={'/admin':'admin','/profile':'account','/orders':'orders','/account':'account','/help':'guide','/support':'support','/premium':'premium','/stars':'stars','/gift':'gift','/nft':'nft','/smm':'smm','/channel':'channel'}
-    selection='admin' if msg['text'].strip()=='🛡 Admin profil' else KEY_VIEWS.get(msg['text'].strip(),screens.get(command,'services'))
+    selection='admin' if msg['text'].strip()=='🛡 Admin profil' else ('account' if msg['text'].strip()=='👤 Mening hisobim' else KEY_VIEWS.get(msg['text'].strip(),screens.get(command,'services')))
     if selection=='services':
         send_menu(chat['id'],user_id,send,owner)
         return
@@ -528,5 +539,5 @@ def handle(update,send,owner=None):
     elif selection=='gift':
         text,markup=nft_page()
     else:
-        text,markup=view(selection,chat['id'],user_id,owner)
+        text,markup=view(selection,chat['id'],user_id,owner,msg.get('from'))
     send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
