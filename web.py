@@ -107,8 +107,8 @@ def main():
                 try:
                     bot.yupay_get('/me',yupay_key)
                     print('YuPay: authenticated',flush=True)
-                    items=bot.yupay_pubg_items(bot.yupay_get('/catalog',yupay_key))
-                    print('YuPay: verified '+str(len(items))+' eligible PUBG UC listings',flush=True)
+                    catalog=bot.yupay_catalog(bot.yupay_get('/catalog',yupay_key))
+                    print('YuPay: verified '+str(len(catalog))+' brands and '+str(sum(len(entry[2]) for entry in catalog.values()))+' eligible listings',flush=True)
                 except Exception as error:
                     print('YuPay: verification failed ('+type(error).__name__+'; HTTP '+str(getattr(error,'code','unknown'))+')',flush=True)
             else:
@@ -163,7 +163,7 @@ def main():
                     {'command':'fragment','description':'Fragment Market'},
                     {'command':'usernames','description':'Username Market'},
                     {'command':'numbers','description':'Collectible +888'},
-                    {'command':'uc','description':'PUBG MOBILE UC'},
+                    {'command':'donat','description':'Barcha o‘yinlar — Donat Market'},
                     {'command':'profile','description':'Mening profilim'},
                     {'command':'orders','description':'Buyurtmalarim'},
                     {'command':'account','description':'Mening hisobim'},
