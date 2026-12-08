@@ -78,6 +78,17 @@ def main():
             print('Shop ledger: '+premium.store_health(),flush=True)
             print(ton_market.health(),flush=True)
             print(stars_resale.health(),flush=True)
+            # Confirm official collectible preview metadata without sending a message
+            # or using a personal account, payment, or application API credentials.
+            try:
+                preview_items=stars_resale.catalog()
+                target=next((x for x in preview_items if x['name'].lower()=='scared cat'),None)
+                if target is None and preview_items:
+                    target=preview_items[0]
+                sample=stars_resale.official_preview(target,send) if target else None
+                print('Stars resale preview: '+('official Telegram sticker verified' if sample else 'official preview unavailable'),flush=True)
+            except Exception as error:
+                print('Stars resale preview check failed: '+type(error).__name__,flush=True)
             # Read-only, aggregate catalog health. Never send a gift in a startup probe.
             try:
                 catalog= premium.gift_catalog(send,False)
