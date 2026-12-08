@@ -145,6 +145,8 @@ def page():
     text='⭐ Telegram Premium\n\nObuna muddatini tanlang:'
     if not enabled():
         text+='\n\nNarxlar rejalashtirilgan. To‘lov hozircha faol emas.'
+    elif os.getenv('SHOP_PILOT_ONLY','1')=='1':
+        text+='\n\nSinov savdosi faqat tasdiqlangan sinovchi uchun. /paymentstatus orqali holatni tekshiring.'
     return text,{'inline_keyboard':rows}
 
 def plan(months):
@@ -161,10 +163,42 @@ def plan(months):
     return (text+'\n\n'+TERMS+'\n\nDavom etish orqali shartlarga rozilik bildirasiz.',
         {'inline_keyboard':[[{'text':'✅ Roziman, to‘lovga o‘tish','callback_data':f'premium_invoice:{months}:{p}'}]]+rows})
 
+def pilot_allowed(uid):
+    if os.getenv('SHOP_PILOT_ONLY','1')!='1':
+        return True
+    configured=os.getenv('SHOP_PILOT_USER_ID','').strip()
+    return configured.isdecimal() and str(uid)==configured
+
+def funded(cost,send):
+    try:
+        amount=send('getMyStarBalance',{}).get('amount',0)
+        return isinstance(amount,int) and amount>=cost
+    except Exception:
+        return False
+
+def payment_status(uid,send):
+    health=store_health()
+    try:
+        balance=send('getMyStarBalance',{}).get('amount')
+        balance_text=str(balance)+' ⭐' if isinstance(balance,int) else 'tekshirilmadi'
+    except Exception:
+        balance_text='tekshirilmadi'
+    active=enabled() and pilot_allowed(uid)
+    if active:
+        status='Cheklangan sinov savdosi; zaxira yetarli bo‘lsa to‘lov mumkin.'
+    elif enabled():
+        status='Sinov savdosi faqat tasdiqlangan sinovchi uchun.'
+    else:
+        status='Haqiqiy to‘lovlar yopiq.'
+    return ('💳 To‘lov holati\n\n'+health+'\nBot zaxirasi: '+balance_text+'\n'+status+
+            '\n\nHaqiqiy xarid va yetkazish hali sinovdan o‘tmagan. Shaxsiy Stars balansingiz bot balansidan farq qiladi.')
+
 def invoice(chat_id,uid,months,price,send):
-    if chat_id!=uid or not enabled() or prices().get(months)!=price:
+    if chat_id!=uid or not enabled() or not pilot_allowed(uid) or prices().get(months)!=price:
         send('sendMessage',{'chat_id':chat_id,'text':'Premium savdosi faol emas yoki narx o‘zgargan. Menyudan qayta tanlang.'})
         return
+    if not funded(COSTS[months],send):
+        return send('sendMessage',{'chat_id':chat_id,'text':'Xizmat uchun botning Stars zaxirasi yetarli emas. Hisob-faktura chiqarilmadi, pul olinmadi.'})
     token='premium:'+secrets.token_urlsafe(24)
     if bridge_configured():
         if bridge('create',id=token,uid=uid,months=months,price=price,cost=COSTS[months],kind='premium',gift_id=None,upgrade=0).get('ok') is not True:
@@ -215,6 +249,8 @@ def gift_page(send,upgrade=False,page=0):
             text+='\nYangilash xarajati oldindan to‘lanadi. Aniq NFT yoki blokcheynga chiqarish kafolatlanmaydi; yangilashni oluvchi Telegramda bajaradi.'
         if not enabled():
             text+='\n\nTo‘lov hali faol emas. Narxlar ma’lumot uchun.'
+        elif os.getenv('SHOP_PILOT_ONLY','1')=='1':
+            text+='\n\nSavdo sinovchi bilan cheklangan.'
         rows.append(back())
         return text,{'inline_keyboard':rows}
     except Exception:
@@ -236,12 +272,14 @@ def gift_plan(send,gid,upgrade):
         [{'text':'⬅️ Sovg‘alar','callback_data':'nft' if upgrade else 'gift'}]]})
 
 def gift_invoice(chat_id,uid,gid,upgrade,price,send):
-    if chat_id!=uid or not enabled():
-        return send('sendMessage',{'chat_id':chat_id,'text':'Savdo hali faol emas.'})
+    if chat_id!=uid or not enabled() or not pilot_allowed(uid):
+        return send('sendMessage',{'chat_id':chat_id,'text':'Savdo faqat tasdiqlangan sinovchi uchun yoki hali faol emas.'})
     item=gift_catalog(send,upgrade).get(gid)
     if not item or sale_price(item[0])!=price or price>100000:
         return send('sendMessage',{'chat_id':chat_id,'text':'Sovg‘a narxi yoki mavjudligi o‘zgargan. Qayta tanlang.'})
     cost,label,_=item
+    if not funded(cost,send):
+        return send('sendMessage',{'chat_id':chat_id,'text':'Sovg‘a uchun botning Stars zaxirasi yetarli emas. Pul olinmadi.'})
     token='gift:'+secrets.token_urlsafe(24)
     if bridge_configured():
         if bridge('create',id=token,uid=uid,months=0,price=price,cost=cost,kind='gift',gift_id=gid,upgrade=int(upgrade)).get('ok') is not True:
@@ -283,7 +321,7 @@ def bridge_precheckout(q,send):
 def precheckout(q,send):
     ok=False
     try:
-        if enabled() and q.get('currency')=='XTR':
+        if enabled() and pilot_allowed(q.get('from',{}).get('id')) and q.get('currency')=='XTR':
             if bridge_configured():
                 ok=bridge_precheckout(q,send)
             else:
