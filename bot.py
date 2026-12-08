@@ -9,14 +9,57 @@ import sms_test
 def screen(text, rows=None):
     return text, {'inline_keyboard': rows or [[{'text':'⬅️ Asosiy menyu','callback_data':'services'}]]}
 
+MAIN_KEYS = [
+    ['📞 Raqam olish', '📋 Buyurtmalar'],
+    ['👤 Mening hisobim', '💳 Hisob to‘ldirish'],
+    ['📚 Qo‘llanma', '☎️ Murojaat'],
+]
+KEY_VIEWS = dict(zip(sum(MAIN_KEYS, []), ['servers','orders','account','billing','guide','support']))
+
+REGIONS = [
+    ('uz','🇺🇿 O‘zbekiston'),('kg','🇰🇬 Qirg‘iziston'),('ge','🇬🇪 Gruziya'),
+    ('az','🇦🇿 Ozarbayjon'),('tm','🇹🇲 Turkmaniston'),('kz','🇰🇿 Qozog‘iston'),
+    ('tj','🇹🇯 Tojikiston'),('tr','🇹🇷 Turkiya'),('de','🇩🇪 Germaniya'),
+    ('gb','🇬🇧 Buyuk Britaniya'),('us','🇺🇸 AQSH'),('ca','🇨🇦 Kanada'),
+    ('fr','🇫🇷 Fransiya'),('it','🇮🇹 Italiya'),('hr','🇭🇷 Xorvatiya'),
+    ('au','🇦🇺 Avstraliya'),('jp','🇯🇵 Yaponiya'),('kr','🇰🇷 Janubiy Koreya'),
+    ('in','🇮🇳 Hindiston'),('br','🇧🇷 Braziliya'),('ae','🇦🇪 BAA'),
+    ('qa','🇶🇦 Qatar'),('no','🇳🇴 Norvegiya'),('se','🇸🇪 Shvetsiya'),
+]
+REGION_MAP=dict(REGIONS)
+
 def main_menu(user_id):
+    return (
+        f'🏠 Siz asosiy menyudasiz!\n━━━━━━━━━━━━━━\n📱 Shaxsiy SMS raqamlar\n📋 Hisob va buyurtmalar\n━━━━━━━━━━━━━━\n🆔 ID: {user_id}\n💰 Hisob: to‘lov tizimi ulanmagan\n\n👇 Kerakli bo‘limni tanlang!',
+        {'keyboard': [[{'text':x} for x in row] for row in MAIN_KEYS],
+         'resize_keyboard':True,'is_persistent':True}
+    )
+
+def servers():
+    status='sozlamalar mavjud, SMS sinovi talab etiladi' if sms_test.ready() else 'ulanmagan'
     return screen(
-        f'🏠 Asosiy menyu\n\n🆔 ID: {user_id}\n💰 To‘lov tizimi: ulanmagan\n\nKerakli bo‘limni tanlang.',
-        [
-            [{'text':'📱 Shaxsiy raqamlar','callback_data':'private_sms'}, {'text':'📋 Buyurtmalarim','callback_data':'orders'}],
-            [{'text':'💳 Hisob to‘ldirish','callback_data':'billing'}, {'text':'👤 Mening hisobim','callback_data':'account'}],
-            [{'text':'📚 Qo‘llanma','callback_data':'guide'}, {'text':'☎️ Murojaat','callback_data':'support'}]
-        ])
+        '🖥 Serverni tanlang\n\n⚡ Server №1 — Asosiy (shaxsiy SMS testi)\nHolati: '+status+
+        '\n\n🔥 Server №2 — Zaxira\nHolati: ulanmagan\n\nDavlatlar ro‘yxati ma’lumot uchun. Narx va mavjudlik tasdiqlanmagan.',
+        [[{'text':'⚡ Server №1','callback_data':'regions:0'},{'text':'🔥 Server №2','callback_data':'backup'}],
+         [{'text':'⬅️ Asosiy menyu','callback_data':'services'}]]
+    )
+
+def region_menu(page=0):
+    size=8
+    pages=(len(REGIONS)+size-1)//size
+    page=max(0,min(page,pages-1))
+    rows=[[{'text':label,'callback_data':'region:'+code}] for code,label in REGIONS[page*size:(page+1)*size]]
+    nav=[]
+    if page: nav.append({'text':'◀️','callback_data':f'regions:{page-1}'})
+    nav.append({'text':f'{page+1} / {pages}','callback_data':'noop'})
+    if page+1<pages: nav.append({'text':'▶️','callback_data':f'regions:{page+1}'})
+    rows.append(nav)
+    rows.append([{'text':'⬅️ Serverlar','callback_data':'servers'}])
+    return screen('🌍 Davlatni tanlang\n\nMa’lumot uchun ro‘yxat. Provayder narxlari va raqamlar mavjudligi tasdiqlanmagan.',rows)
+
+def region_detail(code):
+    return screen(REGION_MAP[code]+'\n\nRaqam mavjudligi va narxi tasdiqlanmagan. Bu bo‘lim orqali xarid qilish faol emas.',
+        [[{'text':'⬅️ Davlatlar','callback_data':f'regions:{list(REGION_MAP).index(code)//8}'}]])
 
 def private_number(chat_id,user_id):
     cfg=sms_test.config()
@@ -35,6 +78,14 @@ def demo_code():
     return f'🔐 Sinov kodi: {secrets.randbelow(1000000):06d}\n\nBu sun’iy test kodi, haqiqiy SMS yoki akkaunt tasdiqlash kodi emas.'
 
 def view(name,chat_id,user_id):
+    if name=='servers':
+        return servers()
+    if name=='backup':
+        return screen('🔥 Zaxira server\n\nProvayder ulanmagan.', [[{'text':'⬅️ Serverlar','callback_data':'servers'}]])
+    if name.startswith('regions:') and name[8:].isdigit():
+        return region_menu(int(name[8:]))
+    if name.startswith('region:') and name[7:] in REGION_MAP:
+        return region_detail(name[7:])
     if name=='private_sms':
         return private_number(chat_id,user_id)
     if name=='orders':
@@ -74,6 +125,11 @@ def handle(update,send,owner=None):
         if chat.get('type')!='private' or not user_id or (owner and user_id!=owner):
             return
         value=callback.get('data','')
+        if value=='noop': return
+        if value=='services':
+            text,markup=main_menu(user_id)
+            send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
+            return
         if value=='private_test':
             sms_test.start(chat['id'],user_id,send)
             return
@@ -102,6 +158,7 @@ def handle(update,send,owner=None):
     if command=='/smstest':
         sms_test.start(chat['id'],user_id,send)
         return
-    screens={'/private':'private_sms','/number':'private_sms','/mynumbers':'private_sms','/orders':'orders','/account':'account','/help':'guide','/otp':'guide','/support':'support'}
-    text,markup=view(screens.get(command,'services'),chat['id'],user_id)
+    screens={'/private':'private_sms','/number':'servers','/mynumbers':'private_sms','/orders':'orders','/account':'account','/help':'guide','/otp':'guide','/support':'support'}
+    selection=KEY_VIEWS.get(msg['text'].strip(),screens.get(command,'services'))
+    text,markup=view(selection,chat['id'],user_id)
     send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
