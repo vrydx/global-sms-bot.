@@ -141,11 +141,74 @@ def amount(value):
         raise ValueError('Invalid amount')
     return n
 
+class ResponseSchemaError(ValueError):
+    pass
+
+def schema_keys(raw,depth=0):
+    # Diagnostic field names only: never log response values, credentials,
+    # wallet addresses, deposit memos, or any free-form error text.
+    if not isinstance(raw,dict) or depth>2:
+        return ''
+    fields=[]
+    for key,value in list(raw.items())[:24]:
+        if not isinstance(key,str) or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]{0,31}',key):
+            continue
+        if re.search(r'key|token|secret|address|memo|password|authorization',key,re.I):
+            continue
+        child=schema_keys(value,depth+1)
+        fields.append(key+('('+child+')' if child else ''))
+    return ','.join(fields)[:400]
+
+def response_objects(raw):
+    if not isinstance(raw,dict):
+        raise ResponseSchemaError('expected object')
+    if raw.get('success') is False or raw.get('ok') is False:
+        raise ResponseSchemaError('provider rejected request; fields '+schema_keys(raw))
+    yield raw
+    for name in ('data','result'):
+        nested=raw.get(name)
+        if isinstance(nested,dict):
+            if nested.get('success') is False or nested.get('ok') is False:
+                raise ResponseSchemaError('provider rejected request; fields '+schema_keys(raw))
+            yield nested
+
+def field_amount(raw,keys):
+    found=[amount(raw[k]) for k in keys if k in raw]
+    if not found:
+        return None
+    if any(n!=found[0] for n in found):
+        raise ResponseSchemaError('conflicting amount fields')
+    return found[0]
+
+def parse_wallet(raw):
+    for obj in response_objects(raw):
+        # Explicit TON field names or the documented legacy balance field.
+        value=field_amount(obj,('balance','balanceTon','balance_ton','walletBalance','walletBalanceTon','availableBalanceTon','available_balance_ton'))
+        if value is not None:
+            currency=obj.get('currency','TON')
+            if not isinstance(currency,str) or currency.upper()!='TON':
+                raise ResponseSchemaError('unsupported wallet currency')
+            return value
+    raise ResponseSchemaError('wallet fields: '+schema_keys(raw))
+
 def wallet():
-    return amount(read('/api/wallet')['balance'])
+    return parse_wallet(read('/api/wallet'))
 
 def parse_prices(raw):
-    out={k:amount(raw[k]) for k in ('stars_price_ton','premium_3m_ton','premium_6m_ton','premium_12m_ton')}
+    aliases={
+        'stars_price_ton':('stars_price_ton','starsPriceTon'),
+        'premium_3m_ton':('premium_3m_ton','premium3mTon','premium3MTon'),
+        'premium_6m_ton':('premium_6m_ton','premium6mTon','premium6MTon'),
+        'premium_12m_ton':('premium_12m_ton','premium12mTon','premium12MTon')
+    }
+    out=None
+    for obj in response_objects(raw):
+        candidate={k:field_amount(obj,keys) for k,keys in aliases.items()}
+        if all(v is not None for v in candidate.values()):
+            out=candidate
+            break
+    if out is None:
+        raise ResponseSchemaError('price fields: '+schema_keys(raw))
     if any(v<=0 for v in out.values()):
         raise ValueError('Invalid price')
     return out
@@ -164,6 +227,8 @@ def collections():
     return names
 
 def error_label(error):
+    if isinstance(error,ResponseSchemaError):
+        return str(error)
     if isinstance(error,DNSUnavailable):
         return 'DNS unavailable ('+str(error)+')'
     if isinstance(error,ssl.SSLError):
@@ -281,4 +346,13 @@ def selftest():
         assert wallet()==0
         req=opener.return_value.open.call_args.args[0]
         assert req.full_url=='https://api.tg-tools.site/api/wallet' and req.has_header('X-api-key')
-    return 'PASS: TGTools new .site API host, DNS fallback, verified TLS, public prices without key, wallet authentication and read-only routes; no purchases'
+    assert parse_wallet({'data':{'balanceTon':'0.0000','currency':'TON'}})==0
+    assert parse_prices({'result':{'starsPriceTon':'0.01','premium3mTon':8,'premium6mTon':14,'premium12mTon':24}})['premium_3m_ton']==8
+    for bad in ({'balanceTon':5,'currency':'USD'},{'success':False,'balance':0},{'unknown':'secret_value','depositAddress':'SECRET'}):
+        try:
+            parse_wallet(bad)
+        except ResponseSchemaError as error:
+            assert 'SECRET' not in str(error) and 'secret_value' not in str(error)
+        else:
+            raise AssertionError('Unverified wallet response accepted')
+    return 'PASS: TGTools .site host, TLS, strict TON response parsing, safe schema diagnostics, public prices, read-only wallet and catalog; no purchases'
