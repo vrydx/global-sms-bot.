@@ -401,7 +401,6 @@ def main():
                     {'command':'smm','description':'SMM xizmatlari'},
                     {'command':'channel','description':'Rasmiy kanal'},
                     {'command':'id','description':'Telegram ID'},
-                    {'command':'demo','description':'Bepul savdo namoyishi'},
                     {'command':'gameorders','description':'Donat buyurtmalari'},
                 ]
                 send('setMyCommands', {'commands':commands})
