@@ -15,6 +15,7 @@ import shop_selftest
 import ton_market
 import stars_resale
 import game_checkout
+import provider_checkout
 import tgtools
 import threading
 
@@ -121,6 +122,7 @@ def main():
     # Isolated mocks only: this checks checkout logic without Telegram calls or spending.
     print(shop_selftest.run(),flush=True)
     print(game_checkout.selftest(),flush=True)
+    print(provider_checkout.selftest(),flush=True)
     print(tgtools.selftest(),flush=True)
     print(bot.ui_selftest(),flush=True)
     hamyon_verify_once()
@@ -227,6 +229,10 @@ def main():
             print(ton_market.health(),flush=True)
             print(stars_resale.health(),flush=True)
             print(tgtools.health(),flush=True)
+            try:
+                print('StarsAPI ledger probe: '+str(premium.bridge('sapi_probe').get('ok') is True),flush=True)
+            except Exception as error:
+                print('StarsAPI ledger unavailable: '+type(error).__name__,flush=True)
             # StarsAPI provider verification: documented pricing endpoint, no purchase.
             fragment_key=bot.fragment_key()
             if fragment_key:
@@ -386,6 +392,7 @@ def main():
                     {'command':'channel','description':'Rasmiy kanal'},
                     {'command':'id','description':'Telegram ID'},
                     {'command':'gameorders','description':'Donat buyurtmalari'},
+                    {'command':'providerorders','description':'Stars va Premium buyurtmalari'},
                 ]
                 send('setMyCommands', {'commands':commands})
                 send('setMyCommands', {'commands':commands,'scope':{'type':'all_private_chats'}})
@@ -399,6 +406,8 @@ def main():
             print('Webhook configured for @'+identity.get('username','bot'),flush=True)
             print('Webhook verification: exact shop URL confirmed; pending='+str(actual.get('pending_update_count','unknown')),flush=True)
             threading.Thread(target=game_checkout.worker,args=(send,),daemon=True,name='game-reconciliation').start()
+            threading.Thread(target=provider_checkout.worker,args=(send,),daemon=True,name='starsapi-reconciliation').start()
+            print('StarsAPI reconciliation worker started; purchase requires funded verified order',flush=True)
             print('Game reconciliation worker started; purchases require authorization and funded order',flush=True)
         else:
             print('Waiting for a new TELEGRAM_BOT_TOKEN in environment.',flush=True)
