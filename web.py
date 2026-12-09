@@ -13,6 +13,7 @@ import premium
 import shop_selftest
 import ton_market
 import stars_resale
+import game_checkout
 
 def hamyon_verify_once():
     """Operator-requested, short-lived unpaid diagnostic only; no delivery or card charge."""
@@ -116,6 +117,7 @@ def hamyon_verify_once():
 def main():
     # Isolated mocks only: this checks checkout logic without Telegram calls or spending.
     print(shop_selftest.run(),flush=True)
+    print(game_checkout.selftest(),flush=True)
     hamyon_verify_once()
     token = os.environ.get('TELEGRAM_BOT_TOKEN','').strip()
     if token and not re.fullmatch(r'\d+:[A-Za-z0-9_-]+',token):
@@ -205,6 +207,10 @@ def main():
             bot.prepare_join_links(send,identity['id'])
             # Read-only diagnostics; do not create invoices or spend Stars at startup.
             print('Shop ledger: '+premium.store_health(),flush=True)
+            try:
+                print('Game ledger probe: '+str(premium.bridge('game_probe').get('ok') is True),flush=True)
+            except Exception as error:
+                print('Game ledger probe unavailable: '+type(error).__name__,flush=True)
             print(ton_market.health(),flush=True)
             print(stars_resale.health(),flush=True)
             # Partner API startup probe: GET market quotes only; no trading or spending.
@@ -277,6 +283,7 @@ def main():
                         if any(slug==prefix or slug.startswith(prefix+'-') for prefix in ('pubg','mobile-legends','mlbb','free-fire','garena-free-fire')):
                             print('Game catalog: '+slug+'; '+str(len(items))+' packages',flush=True)
                     print('Game catalog: Amazon excluded='+str(not any('amazon' in entry[1] for entry in games.values())),flush=True)
+                    print('Game checkout eligible packages: '+str(len(game_checkout.eligible(bot.yupay_get('/catalog',yupay_key)))),flush=True)
                 except Exception as error:
                     reason=str(error) if type(error) is ValueError and str(error) in ('YUPAY_TOO_LARGE','YUPAY_INVALID_JSON','YUPAY_INVALID_OBJECT','YUPAY_BRANDS_MISSING') else type(error).__name__
                     print('YuPay: verification failed ('+reason+'; HTTP '+str(getattr(error,'code','unknown'))+')',flush=True)
@@ -357,6 +364,8 @@ def main():
                     {'command':'smm','description':'SMM xizmatlari'},
                     {'command':'channel','description':'Rasmiy kanal'},
                     {'command':'id','description':'Telegram ID'},
+                    {'command':'demo','description':'Bepul savdo namoyishi'},
+                    {'command':'gameorders','description':'Donat buyurtmalari'},
                 ]
                 send('setMyCommands', {'commands':commands})
                 send('setMyCommands', {'commands':commands,'scope':{'type':'all_private_chats'}})
