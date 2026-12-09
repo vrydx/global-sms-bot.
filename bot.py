@@ -16,6 +16,7 @@ import business_shop
 import ton_market
 import stars_resale
 import game_checkout
+import provider_checkout
 import tgtools
 
 def blue_keyboard(rows):
@@ -223,6 +224,7 @@ def main_menu(user_id, owner=None):
         [{'text':'💳  To‘lov va karta usullari','callback_data':'fragment_checkout'}],
         [{'text':'👤 Profil','callback_data':'account'},{'text':'💳 Hamyon','callback_data':'customer_wallet'}],
         [{'text':'📋 Buyurtmalar','callback_data':'orders'},{'text':'🎮 Donat tarixi','callback_data':'gameorders'}],
+        [{'text':'⭐ Stars/Premium buyurtmalari','callback_data':'providerorders'}],
         [{'text':'📣 SMM','callback_data':'smm'},{'text':'📚 Qo‘llanma','callback_data':'guide'}],
         [{'text':'💳 Karta orqali Stars','callback_data':'card_payment'},{'text':'💳 To‘lov holati','callback_data':'payment_status'}],
         [{'text':'☎️ Yordam','callback_data':'support'},{'text':'📢 Kanal','url':'https://t.me/davlatbei'}]]
@@ -491,7 +493,7 @@ def card_payment_page(uid,owner=None):
 
 def fragment_checkout_page(uid,send):
     # This page routes only to the existing durable Telegram XTR checkout.
-    # External Fragment and Portals products are deliberately not invoiced.
+    # External provider orders have a separate funded checkout.
     rows=[]
     prices=premium.prices()
     active=premium.enabled() and premium.pilot_allowed(uid)
@@ -520,7 +522,7 @@ def fragment_checkout_page(uid,send):
     else:
         text.append('Haqiqiy to‘lov ushbu akkaunt uchun faol emas. Bepul buyurtma so‘rovini yuborish mumkin.')
     text.append('Donat: Player ID, narx va YuPay depoziti tasdiqlansa, avval XTR to‘lovi, keyin yetkazish. Mijozning Stars to‘lovi YuPay USD yoki StarsAPI TON hamyonini darhol to‘ldirmaydi.')
-    text.append('Fragment orqali boshqa @username uchun Premium, Stars, kolleksion username va TGTools NFT avtomatik yetkazilishi ulanmagan. Bu mahsulotlar uchun bot to‘lov olmaydi.')
+    text.append('StarsAPI Stars/Premium: haqiqiy zaxira va ruxsat bo‘lsa XTR xaridi ochiladi. Username va TGTools NFT avtomatik yetkazilishi tasdiqlanmagan; ular uchun pul olinmaydi.')
     try:
         game_ready=game_checkout.enabled(uid) and game_checkout.balance()>0
     except Exception:
@@ -539,7 +541,7 @@ def fragment_stars_page():
     return screen('🌟 Telegram Stars • StarsAPI\n━━━━━━━━━━━━━━━━\n'
                   'Miqdorni tanlang va qabul qiluvchi @username yozing. '
                   'Bot provayderdan joriy narxni tekshiradi, so‘mdagi hisobni ko‘rsatadi. '
-                  'Bu bepul narx so‘rovi. Bot orqali tashqi yetkazish hali faol emas. O‘zingiz uchun Starsni rasmiy Telegram orqali olishingiz mumkin.',
+                  'Zaxira va ruxsat tasdiqlansa XTR xaridi ochiladi; aks holda faqat bepul narx so‘rovi. O‘zingiz uchun rasmiy Stars olish ham mumkin.',
                   [[{'text':str(n)+' ⭐','callback_data':'fragselect:stars:'+str(n)} for n in (50,100,250)],
                    [{'text':str(n)+' ⭐','callback_data':'fragselect:stars:'+str(n)} for n in (500,1000,2500)],
                    [{'text':'🔢 Boshqa miqdor','callback_data':'fragselect:stars:0'}],
@@ -805,7 +807,7 @@ def fragment_valid_username(value):
     return value.lstrip('@') if isinstance(value,str) and re.fullmatch(r'@?[A-Za-z][A-Za-z0-9_]{2,31}',value) else None
 
 
-def fragment_quote_page(product, amount, recipient):
+def fragment_quote_page(product, amount, recipient, uid=None):
     username=fragment_valid_username(recipient)
     valid=type(amount) is int and ((product=='premium' and amount in (3,6,12)) or (product=='stars' and 50<=amount<=100000))
     if not username or not valid:
@@ -839,10 +841,18 @@ def fragment_quote_page(product, amount, recipient):
         else:
             rows.append([{'text':'🌟 Rasmiy Stars olish','url':'https://t.me/PremiumBot'}])
             rows.append([{'text':'⬅️ Stars paketlari','callback_data':'fragment_stars'}])
+        offer=None
+        try:
+            if uid is not None:
+                offer=provider_checkout.stars_offer(uid,product,amount,username,result)
+        except Exception:
+            pass
+        if offer:
+            rows.insert(0,[offer])
+            return screen(title+'\n'+offer['text']+'\n\nNarx va qabul qiluvchi tekshirildi. To‘lov faqat XTR orqali; yetkazish uchun zaxira yana tekshiriladi. /providerorders orqali kuzating.',rows+[fragment_back()])
         return screen(title+f'\nProvayder tannarxi: {total} USD (gazsiz)\n'
-                      f'Ustama: {markup}%\nHisoblangan sotuv narxi: {uzs} (taxminiy) / {quote:,} ⭐\n'
-                      '\nUsername va narx tekshirildi. Kurs va gaz xarajati o‘zgarishi mumkin. '
-                      'Bu narx so‘rovi. Tashqi provayder orqali haqiqiy to‘lov va yetkazish hali ochilmagan.',rows+[fragment_back()])
+                      f'Ustama: {markup}%\nTaxminiy hisob: {uzs} / {quote:,} ⭐\n'
+                      '\nHaqiqiy savdo uchun zaxira yoki ruxsat tasdiqlanmadi. To‘lov olinmaydi.',rows+[fragment_back()])
     except Exception:
         return screen(title+'\nProvayder narxi yoki username tasdiqlanmadi. To‘lov olinmaydi.',[fragment_back()])
 
@@ -882,10 +892,10 @@ def fragment_reply(uid,msg):
         recipient=parts[0]
     else:
         recipient=''
-    return fragment_quote_page(product,amount,recipient)
+    return fragment_quote_page(product,amount,recipient,uid)
 
 
-def fragment_command(command,text):
+def fragment_command(command,text,uid=None):
     parts=text.strip().split()
     if command=='/fragname':
         username=fragment_valid_username(parts[1]) if len(parts)==2 else None
@@ -894,7 +904,7 @@ def fragment_command(command,text):
         return username_card('sale',username.lower())
     if len(parts)!=3 or not re.fullmatch(r'[0-9]{1,6}',parts[1]):
         return screen('Misol: /fragpremium 3 @username\nUsername narx so‘rovi uchun provayderga uzatilishi mumkin. To‘lov olinmaydi.',[fragment_back()])
-    return fragment_quote_page('premium' if command=='/fragpremium' else 'stars',int(parts[1]),parts[2])
+    return fragment_quote_page('premium' if command=='/fragpremium' else 'stars',int(parts[1]),parts[2],uid)
 
 
 assert fragment_valid_username('@example_user') == 'example_user'
@@ -1549,6 +1559,8 @@ def handle(update,send,owner=None):
         if allowed:
             if str(q.get('invoice_payload','')).startswith('game:'):
                 game_checkout.precheckout(q,send)
+            elif str(q.get('invoice_payload','')).startswith('sapi:'):
+                provider_checkout.precheckout(q,send)
             else:
                 premium.precheckout(q,send)
         else:
@@ -1558,6 +1570,8 @@ def handle(update,send,owner=None):
         msg=update['message']
         if str(msg['successful_payment'].get('invoice_payload','')).startswith('game:'):
             game_checkout.payment(msg,send)
+        elif str(msg['successful_payment'].get('invoice_payload','')).startswith('sapi:'):
+            provider_checkout.payment(msg,send)
         else:
             premium.payment(msg,send)
         return
@@ -1573,6 +1587,15 @@ def handle(update,send,owner=None):
         # Retire old demo buttons: route them through normal access checks to the live catalog.
         if re.fullmatch(r'shopdemo:[0-3]',value): value='pubg_uc'
         if not subscription_gate(chat['id'],user_id,send,msg,owner): return
+        if value=='providerorders':
+            try: text=provider_checkout.orders(user_id)
+            except Exception: text='StarsAPI buyurtmalari vaqtincha tekshirilmadi.'
+            send('sendMessage',{'chat_id':chat['id'],'text':text})
+            return
+        provider_pay=re.fullmatch(r'providerpay:(sapi:[A-Za-z0-9_-]{20,50})',value)
+        if provider_pay:
+            provider_checkout.invoice(user_id,provider_pay[1],send)
+            return
         if value=='gameorders':
             try: text=game_checkout.orders(user_id)
             except Exception: text='Donat buyurtmalari vaqtincha tekshirilmadi.'
@@ -1729,6 +1752,11 @@ def handle(update,send,owner=None):
         return
     if command=='/demo': command='/donat'
     if command not in ('/paysupport','/terms') and not subscription_gate(chat['id'],user_id,send,owner=owner): return
+    if command=='/providerorders':
+        try: text=provider_checkout.orders(user_id)
+        except Exception: text='StarsAPI buyurtmalari vaqtincha tekshirilmadi.'
+        send('sendMessage',{'chat_id':chat['id'],'text':text})
+        return
     if command=='/gameorders':
         try: text=game_checkout.orders(user_id)
         except Exception: text='Donat buyurtmalari vaqtincha tekshirilmadi.'
@@ -1753,7 +1781,7 @@ def handle(update,send,owner=None):
         send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
         return
     if command in ('/fragpremium','/fragname','/fragstars'):
-        text,markup=fragment_command(command,msg['text'])
+        text,markup=fragment_command(command,msg['text'],user_id)
         send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
         return
     if not command.startswith('/'):
