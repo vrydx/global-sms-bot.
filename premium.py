@@ -348,7 +348,7 @@ def bridge_precheckout(q,send):
         cost=item[0]
         limit=min(item[2].get('remaining_count',10**9),item[2].get('personal_remaining_count',10**9))
     balance=send('getMyStarBalance',{}).get('amount',0)
-    if not isinstance(balance,int) or (balance<row['cost'] and not pay_first_allowed()): return False
+    if type(balance) is not int or (balance<row['cost'] and not pay_first_allowed()): return False
     return bridge('reserve',pay_first=pay_first_allowed(),uid=uid,id=oid,amount=q['total_amount'],currency=q['currency'],query_id=q['id'],balance=balance,gift_cost=cost,gift_limit=limit).get('ok') is True
 
 def precheckout(q,send):
@@ -408,8 +408,9 @@ def payment(msg,send):
     if not valid:
         send('sendMessage',{'chat_id':uid,'text':'To‘lov qabul qilingan, buyurtma tekshiruvga yuborildi. /paysupport orqali murojaat qiling.'})
         return
+    row=dict(row)
     state='review'
-    if row.get('pay_first'):
+    if row.get('pay_first') or os.getenv('SHOP_FUNDED_GUARD','0')=='1':
         # Before making a delivery call, if actual Stars are insufficient, no gift
         # has been attempted; it is safe to try returning this exact payment.
         try:
@@ -422,8 +423,13 @@ def payment(msg,send):
                     state='refunded'
             except Exception:
                 pass
-            if bridge('finish',uid=uid,id=payload,charge=charge,state=state).get('ok') is not True:
-                raise RuntimeError('Refund state requires reconciliation')
+            if bridge_configured():
+                if bridge('finish',uid=uid,id=payload,charge=charge,state=state).get('ok') is not True:
+                    raise RuntimeError('Refund state requires reconciliation')
+            else:
+                with ledger() as db:
+                    db.execute('UPDATE receipts SET state=? WHERE charge=?',(state,charge))
+                    db.execute('UPDATE orders SET state=? WHERE id=?',(state,payload))
             send('sendMessage',{'chat_id':uid,'text':'✅ Stars qaytarildi. Xizmat yuborilmadi.' if state=='refunded' else 'To‘lov tekshiruvda. /paysupport orqali murojaat qiling.'})
             return
     try:
@@ -442,7 +448,7 @@ def payment(msg,send):
         # Network failures and ambiguous outcomes require manual reconciliation.
         state='review'
         method='sendGift' if row['kind']=='gift' else 'giftPremiumSubscription'
-        if row.get('pay_first') and str(error)==f'Telegram returned HTTP 400 for {method}':
+        if (row.get('pay_first') or os.getenv('SHOP_FUNDED_GUARD','0')=='1') and str(error)==f'Telegram returned HTTP 400 for {method}':
             try:
                 if send('refundStarPayment',{'user_id':uid,'telegram_payment_charge_id':charge}) is True:
                     state='refunded'
