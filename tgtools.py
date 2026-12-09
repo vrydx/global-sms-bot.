@@ -4,11 +4,19 @@ import os
 import re
 import socket
 import ssl
+import http.client
+import ipaddress
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 import urllib.error
 import urllib.request
 from decimal import Decimal, InvalidOperation
 
-ROOT='https://api.tg-tools.shop'
+HOST='api.tg-tools.shop'
+ROOT='https://'+HOST
+_dns_lock=threading.Lock()
+_dns_cache=None
 ROUTES={'/api/wallet','/api/purchase/prices','/api/marketplace/collections?offset=0&limit=8'}
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):
@@ -17,6 +25,90 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 def configured():
     return bool(re.fullmatch(r'tgt_[A-Za-z0-9_-]{16,256}',os.getenv('TGTOOLS_API_KEY','').strip()))
 
+class DNSUnavailable(RuntimeError):
+    pass
+
+def public_addresses(data):
+    if not isinstance(data,dict) or type(data.get('Status')) is not int:
+        return 'invalid response',set()
+    if data['Status']==3:
+        return 'NXDOMAIN',set()
+    if data['Status']!=0:
+        return 'DNS status '+str(data['Status']),set()
+    answers=data.get('Answer',[])
+    if not isinstance(answers,list):
+        return 'invalid answer',set()
+    result=set()
+    for row in answers:
+        if not isinstance(row,dict) or row.get('type')!=1:
+            continue
+        try:
+            addr=ipaddress.IPv4Address(row.get('data',''))
+            if addr.is_global and not addr.is_multicast and not addr.is_reserved:
+                result.add(str(addr))
+        except (ValueError,TypeError):
+            continue
+    return ('A record found' if result else 'no public A record'),result
+
+def dns_query(url):
+    # Only public DNS queries; never attach the TGTools credential.
+    try:
+        req=urllib.request.Request(url,headers={'Accept':'application/dns-json'},method='GET')
+        with urllib.request.build_opener(NoRedirect()).open(req,timeout=2.5) as response:
+            raw=response.read(64001)
+        if len(raw)>64000:
+            return 'oversized response',set()
+        return public_addresses(json.loads(raw))
+    except Exception:
+        return 'resolver unreachable',set()
+
+def resolve_public():
+    global _dns_cache
+    with _dns_lock:
+        now=time.monotonic()
+        if _dns_cache and now<_dns_cache[0]:
+            address,diagnosis=_dns_cache[1:]
+        else:
+            urls=['https://dns.google/resolve?name='+HOST+'&type=A',
+                  'https://cloudflare-dns.com/dns-query?name='+HOST+'&type=A']
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                (ga,gi),(ca,ci)=list(pool.map(dns_query,urls))
+            shared=gi & ci
+            address=sorted(shared)[0] if shared else None
+            diagnosis='Google: '+ga+'; Cloudflare: '+ca
+            if gi and ci and not shared:
+                diagnosis+='; no matching public address'
+            _dns_cache=(time.monotonic()+30,address,diagnosis)
+        if not address:
+            raise DNSUnavailable(diagnosis)
+        return address
+
+class VerifiedHTTPS(http.client.HTTPSConnection):
+    def __init__(self,address):
+        self.address=address
+        super().__init__(HOST,443,timeout=4,context=ssl.create_default_context())
+    def connect(self):
+        # Keep the official hostname for SNI and certificate verification.
+        raw=socket.create_connection((self.address,443),timeout=self.timeout)
+        try:
+            self.sock=self._context.wrap_socket(raw,server_hostname=HOST)
+        except BaseException:
+            raw.close()
+            raise
+
+def fallback_read(path,headers):
+    address=resolve_public()
+    conn=VerifiedHTTPS(address)
+    try:
+        conn.request('GET',path,headers=headers)
+        with conn.getresponse() as response:
+            if response.status!=200:
+                raise urllib.error.HTTPError(ROOT+path,response.status,'Provider response',{},None)
+            raw=response.read(500001)
+        return raw
+    finally:
+        conn.close()
+
 def read(path):
     if path not in ROUTES or (path!='/api/purchase/prices' and not configured()):
         raise ValueError('TGTools route or configuration unavailable')
@@ -24,8 +116,13 @@ def read(path):
     if configured():
         headers['X-Api-Key']=os.environ['TGTOOLS_API_KEY'].strip()
     req=urllib.request.Request(ROOT+path,headers=headers,method='GET')
-    with urllib.request.build_opener(NoRedirect()).open(req,timeout=4) as response:
-        raw=response.read(500001)
+    try:
+        with urllib.request.build_opener(NoRedirect()).open(req,timeout=4) as response:
+            raw=response.read(500001)
+    except urllib.error.URLError as error:
+        if not isinstance(error.reason,socket.gaierror):
+            raise
+        raw=fallback_read(path,headers)
     if len(raw)>500000:
         raise ValueError('Response too large')
     data=json.loads(raw,parse_float=Decimal)
@@ -65,6 +162,10 @@ def collections():
     return names
 
 def error_label(error):
+    if isinstance(error,DNSUnavailable):
+        return 'DNS unavailable ('+str(error)+')'
+    if isinstance(error,ssl.SSLError):
+        return 'TLS verification failed'
     if isinstance(error,urllib.error.HTTPError):
         return 'HTTP '+str(error.code)
     if isinstance(error,urllib.error.URLError):
@@ -151,4 +252,20 @@ def selftest():
     with patch.dict(os.environ,{'TGTOOLS_API_KEY':'tgt_test_only_0123456789'}),patch(__name__+'.read',side_effect=[urllib.error.URLError(socket.gaierror(-2,'test')),{'stars_price_ton':Decimal('.01'),'premium_3m_ton':8,'premium_6m_ton':14,'premium_12m_ton':24},{'items':[]}]):
         h=health()
         assert 'DNS lookup failed' in h and 'prices: verified' in h and 'catalog: verified' in h
-    return 'PASS: TGTools independent read-only wallet, prices, NFT collection, network diagnostics and blocked purchase route'
+    assert public_addresses({'Status':3})==('NXDOMAIN',set())
+    assert public_addresses({'Status':0,'Answer':[{'type':1,'data':'127.0.0.1'},{'type':1,'data':'10.1.2.3'}]})[1]==set()
+    with patch(__name__+'._dns_cache',None),patch(__name__+'.dns_query',return_value=('A record found',{'8.8.8.8'})):
+        assert resolve_public()=='8.8.8.8'
+    with patch(__name__+'._dns_cache',None),patch(__name__+'.dns_query',return_value=('NXDOMAIN',set())):
+        try:
+            resolve_public()
+        except DNSUnavailable as error:
+            assert 'NXDOMAIN' in str(error)
+        else:
+            raise AssertionError('Unresolved DNS accepted')
+    with patch.dict(os.environ,{'TGTOOLS_API_KEY':'tgt_test_only_0123456789'}),patch('urllib.request.build_opener') as opener,patch(__name__+'.fallback_read',return_value=b'{"balance":0}') as fallback:
+        opener.return_value.open.side_effect=urllib.error.URLError(socket.gaierror(-2,'test'))
+        assert wallet()==0
+        fallback.assert_called_once()
+        assert fallback.call_args.args[0]=='/api/wallet'
+    return 'PASS: TGTools read-only routes, DNS consensus fallback, verified TLS hostname, NXDOMAIN/private-IP rejection and no purchases'
