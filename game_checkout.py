@@ -23,12 +23,29 @@ def api(path,body=None,timeout=4):
         raise ValueError('Invalid provider route')
     key=os.getenv('YUPAY_API_KEY','').strip()
     if not key.startswith('ypk_'): raise ValueError('Missing provider key')
-    req=urllib.request.Request(ROOT+path,data=None if body is None else json.dumps(body).encode(),headers={'Authorization':'Bearer '+key,'Accept':'application/json','Content-Type':'application/json'},method='GET' if body is None else 'POST')
+    headers={'Authorization':'Bearer '+key,'Accept':'application/json','User-Agent':'DigitalMarketReadOnly/1.0' if body is None else 'DigitalMarket/1.0'}
+    if body is not None: headers['Content-Type']='application/json'
+    req=urllib.request.Request(ROOT+path,data=None if body is None else json.dumps(body).encode(),headers=headers,method='GET' if body is None else 'POST')
     with urllib.request.build_opener(NoRedirect()).open(req,timeout=timeout) as r: raw=r.read(262145)
     if len(raw)>262144: raise ValueError('Response too large')
     data=json.loads(raw)
     if not isinstance(data,dict): raise ValueError('Invalid provider response')
     return data
+
+def is_order_not_found(error):
+    if not isinstance(error,urllib.error.HTTPError) or error.code!=404: return False
+    try:
+        raw=error.read(8193)
+        problem=json.loads(raw) if len(raw)<=8192 else None
+        return isinstance(problem,dict) and problem.get('code')=='order_not_found'
+    except (ValueError,TypeError,OSError): return False
+    finally: error.close()
+
+def provider_order_absent(oid,timeout=2.5):
+    try: api('/orders/'+urllib.parse.quote(oid,safe=''),timeout=timeout)
+    except urllib.error.HTTPError as error: return is_order_not_found(error)
+    except Exception: return False
+    return False
 
 def money(v):
     if not isinstance(v,str) or not re.fullmatch(r'\d{1,12}(?:\.\d{1,6})?',v): raise ValueError('Invalid amount')
@@ -125,6 +142,7 @@ def reply(uid,msg,send):
         name=verdict.get('name')
         name=' '.join(name.split())[:48] if isinstance(name,str) and name.strip() else 'ID tasdiqlandi'
         oid='game:'+secrets.token_urlsafe(24)
+        if not provider_order_absent(oid): raise ValueError('Order API not ready')
         record={k:v for k,v in p.items() if k!='fields'}
         if premium.bridge('game_create',uid=uid,id=oid,fulfillment=data,**record).get('ok') is not True: raise ValueError('Ledger error')
         title=p['label'][:32]
@@ -142,7 +160,9 @@ def precheckout(q,send):
         if enabled(uid) and type(uid) is int and OID.fullmatch(oid) and q['currency']=='XTR':
             row=premium.bridge('game_lookup',uid=uid,id=oid).get('row')
             if row and row.get('price')==q['total_amount']:
-                ok=premium.bridge('game_reserve',uid=uid,id=oid,amount=q['total_amount'],currency='XTR',query_id=q['id'],balance_usd=format(balance(),'.2f')).get('ok') is True
+                available=balance()
+                if available>0 and provider_order_absent(oid):
+                    ok=premium.bridge('game_reserve',uid=uid,id=oid,amount=q['total_amount'],currency='XTR',query_id=q['id'],balance_usd=format(available,'.2f')).get('ok') is True
     except Exception: pass
     result={'pre_checkout_query_id':q['id'],'ok':ok}
     if not ok: result['error_message']='Zaxira yoki buyurtma tasdiqlanmadi. Pul olinmadi.'
@@ -193,7 +213,7 @@ def reconcile(row,send):
     path='/orders/'+urllib.parse.quote(row['id'],safe='')
     try: data=api(path)
     except urllib.error.HTTPError as e:
-        if e.code!=404 or not enabled(row['uid']): return
+        if not is_order_not_found(e) or not enabled(row['uid']): return
         try:
             data=api('/orders',{'merchant_order_id':row['id'],'sku_id':row['sku_id'],'expected_price':row['expected_usd'],'fulfillment_data':row['fulfillment']})
             valid_status(row,data)
@@ -204,7 +224,7 @@ def reconcile(row,send):
                 try:
                     api(path)
                 except urllib.error.HTTPError as check:
-                    if check.code==404:
+                    if is_order_not_found(check):
                         refund(row,send)
                         return
                 except Exception:
@@ -272,5 +292,10 @@ def selftest():
         calls=[]
         precheckout({'from':{'id':42},'id':'q','invoice_payload':row['id'],'currency':'XTR','total_amount':100},lambda m,p:calls.append((m,p)))
         assert calls[0][1]['ok'] is False
+    from io import BytesIO
+    for status,raw,expected in ((404,b'{"code":"order_not_found"}',True),(404,b'<html>Not found</html>',False),(403,b'{"code":"ip_not_allowed"}',False)):
+        err=urllib.error.HTTPError('https://api.yupay.uz/merchant/v1/orders/test',status,'test',{},BytesIO(raw))
+        with patch(__name__+'.api',side_effect=err):
+            assert provider_order_absent(row['id']) is expected
     assert 'HAQIQIY SAVDO EMAS' in demo()[0]
     return 'PASS: game schema, numeric IDs, reserve denial, mock delivery, refund guard, demo; no money spent'
