@@ -30,11 +30,11 @@ MAIN_KEYS = [
     ['💳 Hisob to‘ldirish'],
     ['⭐ Premium'],
     ['🎁 Gift', '💎 NFT'],
-    ['📈 NFT Trader', '💰 Earn GRAM'],
+    ['💎 TGTools NFT'],
     ['📣 SMM xizmatlari', '📢 Kanalimiz'],
     ['📚 Qo‘llanma', '☎️ Murojaat'],
 ]
-KEY_VIEWS = dict(zip(sum(MAIN_KEYS, []), ['fragment','fragment_names','orders','account','billing','premium','gift','nft','trader','earn','smm','channel','guide','support']))
+KEY_VIEWS = dict(zip(sum(MAIN_KEYS, []), ['fragment','fragment_names','orders','account','billing','premium','gift','nft','tgt_nft','smm','channel','guide','support']))
 
 def role_for(user_id, owner=None):
     """Explicit numeric allowlist; no username-based or self-granted roles."""
@@ -68,7 +68,7 @@ def profile_page(user_id, owner=None, admin_only=False, identity=None):
         text += '\n\nBusiness ulanishi shart emas. Hozirgi vakolat: holatni ko‘rish; pul yoki NFT o‘tkazilmaydi.'
         rows.insert(0,[{'text':'💰 Bot balansi va foyda','callback_data':'admin_finance'}])
         rows.insert(1,[{'text':'💳 Savdo holati','callback_data':'admin_health'}])
-        rows.insert(2,[{'text':'💰 Portals balans','callback_data':'trader_wallet'},{'text':'💎 Portals NFTlar','callback_data':'trader_inventory'}])
+        rows.insert(2,[{'text':'💰 TGTools balansi','callback_data':'tgt_wallet'}])
         rows.insert(3,[{'text':'💳 StarsAPI kassa balansi','callback_data':'fragment_wallet'}])
         rows.insert(4,[{'text':'💰 Provayder depozitlari','callback_data':'provider_deposits'}])
         rows.append([{'text':'🔗 Business (ixtiyoriy)','callback_data':'business_status'}])
@@ -219,7 +219,7 @@ def main_menu(user_id, owner=None):
         [{'text':'💎  Gift & NFT Market','callback_data':'nft'}],
         [{'text':'🏷  Username Market','callback_data':'fragment_names'}],
         [{'text':'📱  Collectible +888','callback_data':'fragment_numbers'}],
-        [{'text':'📈 NFT Trader','callback_data':'trader'},{'text':'💰 Earn GRAM','callback_data':'earn'}],
+        [{'text':'💎 TGTools NFT','callback_data':'tgt_nft'}],
         [{'text':'💳  To‘lov va karta usullari','callback_data':'fragment_checkout'}],
         [{'text':'👤 Profil','callback_data':'account'},{'text':'💳 Hamyon','callback_data':'customer_wallet'}],
         [{'text':'📋 Buyurtmalar','callback_data':'orders'},{'text':'🎮 Donat tarixi','callback_data':'gameorders'}],
@@ -366,17 +366,6 @@ def digital_service(name):
         [[{'text':label,'url':url}],
          [{'text':'⬅️ Asosiy menyu','callback_data':'services'}]])
 
-# Portals pricing is deliberately read-only until a funded, tested fulfillment
-# integration and durable payment reconciliation are available.
-_PORTALS_ROOT = 'https://portal-market.com/partners'
-_portals_lock = threading.Lock()
-_portals_cache = None
-_portals_cache_time = 0.0
-_portals_retry_after = 0.0
-_portals_last_request = 0.0
-_NFT_WITHDRAW_FEE = Decimal('0.35')
-
-
 def nft_decimal(value, minimum, maximum):
     if isinstance(value, bool) or not re.fullmatch(r'[0-9]{1,12}(?:\.[0-9]{1,12})?', str(value)):
         raise ValueError('Invalid NFT price or rate')
@@ -425,172 +414,9 @@ def usd_sale_quote(cost,markup):
     return Decimal(cost)*(100+Decimal(markup))/100
 
 
-def gram_uzs_rate():
-    try:
-        usd,_=usd_uzs_rate()
-        if usd is None or not os.getenv('NFT_PROVIDER_API_KEY','').strip(): return None
-        gram,_=_portals_quotes(os.environ['NFT_PROVIDER_API_KEY'].strip())
-        return usd*gram
-    except Exception:
-        return None
-
-
-def nft_quote_stars(price, usd_per_gram, markup, reserve_gram, reward_usd_per_star):
-    cost = (price + _NFT_WITHDRAW_FEE + reserve_gram) * usd_per_gram
-    gross = cost * (1 + markup / 100)
-    return int((gross / reward_usd_per_star).to_integral_value(rounding=ROUND_CEILING))
-
-
-def nft_pricing_config():
-    markup = nft_decimal(os.getenv('NFT_MARKUP_PERCENT', '10'), Decimal(0), Decimal(200))
-    reserve = nft_decimal(os.getenv('NFT_NETWORK_RESERVE_GRAM', '0.05'), Decimal(0), Decimal(10))
-    reward = nft_decimal(os.getenv('NFT_NET_USD_PER_STAR', '0.013'), Decimal('0.0001'), Decimal('0.1'))
-    return markup, reserve, reward
-
-
-class _PortalsNoRedirect(urllib.request.HTTPRedirectHandler):
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
-
-
-_PORTALS_ERROR_CODES={
-    'PARTNER_INVALID_KEY':'API kaliti yaroqsiz yoki yangilangan.',
-    'PARTNER_KEY_DISABLED':'API kaliti o‘chirilgan.',
-    'PARTNER_USER_BANNED':'Provayder hisobga kirishni cheklagan.',
-    'PARTNER_SUBSCRIPTION_REQUIRED':'Partner API tarifini tanlang.',
-    'PARTNER_SUBSCRIPTION_EXPIRED':'Partner API tarifi tugagan.',
-    'PARTNER_READ_ONLY':'Yozish ruxsati o‘chiq yoki 24 soatlik muddat tugamagan.',
-    'PARTNER_FREE_PLAN_CONDITIONS':'Bepul API tarifi shartlari bajarilmagan.',
-}
-class PortalsAccessError(RuntimeError):
-    def __init__(self,status,code):
-        self.code=status
-        self.provider_code=code
-        super().__init__('Portals HTTP '+str(status)+'; '+code)
-
-def portals_error_detail(error):
-    if isinstance(error,PortalsAccessError):
-        return _PORTALS_ERROR_CODES.get(error.provider_code,'Portals API so‘rovi vaqtincha rad etildi.')
-    return 'Portals bilan ulanish tasdiqlanmadi.'
-
-def _portals_get(path, key):
-    global _portals_last_request
-    remaining = 1.1 - (time.monotonic() - _portals_last_request)
-    if remaining > 0:
-        time.sleep(remaining)
-    _portals_last_request = time.monotonic()
-    request = urllib.request.Request(_PORTALS_ROOT + path, headers={
-        'Authorization': 'partners ' + key, 'Accept': 'application/json',
-        'User-Agent': 'DigitalCollectiblesQuote/1.0'}, method='GET')
-    try:
-        with urllib.request.build_opener(_PortalsNoRedirect()).open(request, timeout=5) as response:
-            raw = response.read(2000001)
-    except urllib.error.HTTPError as error:
-        status=error.code
-        code='unknown'
-        try:
-            body=error.read(8193)
-            data=json.loads(body) if len(body)<=8192 else None
-            reason=data.get('code') if isinstance(data,dict) else None
-            if isinstance(reason,str) and reason in _PORTALS_ERROR_CODES:
-                code=reason
-        except (ValueError,TypeError,OSError):
-            pass
-        finally:
-            error.close()
-        raise PortalsAccessError(status,code) from None
-    if len(raw) > 2000000:
-        raise ValueError('Portals response too large')
-    result = json.loads(raw)
-    if not isinstance(result, dict):
-        raise ValueError('Unexpected Portals response')
-    return result
-
-
-def _portals_quotes(key):
-    global _portals_cache, _portals_cache_time, _portals_retry_after
-    with _portals_lock:
-        now = time.monotonic()
-        if _portals_cache is not None and now - _portals_cache_time < 60:
-            return _portals_cache
-        if now < _portals_retry_after:
-            raise RuntimeError('Portals temporarily unavailable')
-        try:
-            config = _portals_get('/market/config', key)
-            rate = nft_decimal(config.get('usd_course'), Decimal('0.000001'), Decimal(100000))
-            query = urllib.parse.urlencode({'status':'listed','is_owned':'false','mint_status':'not_minted',
-                                            'sort_by':'price asc','limit':20})
-            data = _portals_get('/nfts/search?' + query, key)
-            if not isinstance(data.get('results'), list):
-                raise ValueError('Unexpected Portals listing response')
-            items = []
-            for item in data['results'][:20]:
-                if not isinstance(item, dict) or item.get('status') != 'listed' or item.get('is_owned') is not False:
-                    continue
-                slug = item.get('tg_id')
-                name = item.get('name')
-                number = item.get('external_collection_number')
-                if not isinstance(slug, str) or not re.fullmatch(r'[A-Za-z0-9]+-[0-9]{1,12}', slug):
-                    continue
-                if not isinstance(name, str) or not name.strip() or len(name) > 100:
-                    continue
-                if type(number) is not int or number <= 0 or slug.rsplit('-',1)[-1] != str(number):
-                    continue
-                unlock = item.get('unlocks_at')
-                try:
-                    if unlock is not None:
-                        dt = datetime.datetime.fromisoformat(unlock.replace('Z', '+00:00'))
-                        if dt.tzinfo is None or dt.timestamp() > time.time():
-                            continue
-                    price = nft_decimal(item.get('price'), Decimal('0.000001'), Decimal(1000000))
-                except (TypeError, ValueError, AttributeError, OverflowError):
-                    continue
-                items.append((name, number, slug, price))
-            _portals_cache = (rate, items[:8])
-            _portals_cache_time = time.monotonic()
-            return _portals_cache
-        except Exception:
-            _portals_retry_after = time.monotonic() + 30
-            raise
-
-
-def portals_quote_page():
-    back = [{'text':'⬅️ Gift va NFT','callback_data':'nft'}]
-    try:
-        markup, reserve, reward = nft_pricing_config()
-    except Exception:
-        return screen('NFT narxlash sozlamalari tekshiruvda. To‘lov olinmaydi.', [back])
-    intro = ('💎 NFT narxi va ustama\n\nTannarx + 0.35 GRAM Telegram yetkazish + '
-             + str(reserve) + ' GRAM zaxira + ' + str(markup) + '% ustama.\n'
-             'Stars qiymati: ' + str(reward) + ' USD/⭐ (hisoblash uchun sozlama).\n'
-             'Bu taxminiy narx, to‘lov yoki sotuv kafolati emas.\n\n')
-    key = os.getenv('NFT_PROVIDER_API_KEY', '').strip()
-    if not key or len(key)>1000 or not re.fullmatch(r'[!-~]+', key):
-        example = nft_quote_stars(Decimal(10), Decimal(1), markup, reserve, reward)
-        return screen(intro + 'Portals API hali ulanmagan.\nMisol: 10 GRAM NFT, shartli kurs 1 GRAM = 1 USD → '
-                      + str(example) + ' ⭐.\nBu haqiqiy bozor narxi emas. Avtomatik xarid va to‘lov yopiq.', [back])
-    try:
-        rate, items = _portals_quotes(key)
-        uzs,fx_date=usd_uzs_rate()
-        rows = []
-        for name, number, slug, price in items:
-            stars = nft_quote_stars(price, rate, markup, reserve, reward)
-            display=uzs_display(usd_sale_quote((price+_NFT_WITHDRAW_FEE+reserve)*rate,markup),uzs) if uzs else str(stars)+' ⭐'
-            rows.append([{'text': (name + ' #' + str(number))[:32] + ' · ' + display,
-                          'url':'https://t.me/nft/' + slug}])
-        text = intro + 'Portals kursi: 1 GRAM = ' + str(rate) + ' USD.\n'
-        if uzs: text+='So‘m narxi Markaziy bank kursida ('+fx_date+'), taxminiy.\n'
-        text += ('Quyidagi aniq NFTlar bozor listinglari, bot zaxirasi emas. '
-                 'Narxlar o‘zgarishi mumkin. To‘lov va avtomatik yetkazish hali yopiq.' if items else
-                 'Hozir yetkazishga mos listing topilmadi. To‘lov olinmaydi.')
-        return screen(text, rows + [[{'text':'🔄 Narxlarni ko‘rish','callback_data':'portals_quotes'}],back])
-    except Exception:
-        return screen(intro + 'Portals narxlari yoki API ulanishi tasdiqlanmadi. To‘lov olinmaydi.', 
-                      [[{'text':'🔄 Qayta urinish','callback_data':'portals_quotes'}],back])
-
-
-# Deterministic, offline unit check; no provider calls, invoices or spending.
-assert nft_quote_stars(Decimal('10'), Decimal('1'), Decimal('10'), Decimal('0.05'), Decimal('0.013')) == 880
 
 
 # Unified Fragment-style storefront. The third-party adapter is quote-only.
@@ -623,11 +449,11 @@ def fragment_back():
 
 def fragment_menu():
     provider_status='narx so‘rovi mavjud' if fragment_key() else 'API kaliti ulanmagan'
-    nft_status='katalog so‘rovi mavjud' if os.getenv('NFT_PROVIDER_API_KEY','').strip() else 'API kaliti ulanmagan'
+    nft_status='API kaliti sozlangan' if tgtools.configured() else 'API kaliti ulanmagan'
     title=('✦ FRAGMENT MARKET\n━━━━━━━━━━━━━━━━━━━━\n\n'
            'TELEGRAM DIGITAL ASSETS\n'
            'Stars • Premium • Collectibles • Username\n\n'
-           'StarsAPI: '+provider_status+'\nPortals: '+nft_status+'\n\n'
+           'StarsAPI: '+provider_status+'\nTGTools: '+nft_status+'\n\n'
            'Jonli narx va mavjudlik paket tanlanganda tekshiriladi. '
            'Telegram Premium va Gift uchun XTR to‘lov bo‘limi mavjud. '
            'Tashqi provayder yetkazishi tasdiqlanmaguncha pul olinmaydi.')
@@ -639,8 +465,7 @@ def fragment_menu():
         [{'text':'💎  NFT Market','callback_data':'nft'}],
         [{'text':'🏷  Username Market','callback_data':'fragment_names'}],
         [{'text':'📱  +888 raqamlar','callback_data':'fragment_numbers'}],
-        [{'text':'📈 NFT Trader','callback_data':'trader'},{'text':'📋 NFT Rent','callback_data':'tonrent'}],
-        [{'text':'💰 Earn GRAM','callback_data':'earn'},{'text':'🧮 NFT narxi','callback_data':'portals_quotes'}],
+        [{'text':'💎 TGTools NFT katalogi','callback_data':'tgt_nft'},{'text':'📋 NFT Rent','callback_data':'tonrent'}],
         [{'text':'🎮  Game Donat','callback_data':'pubg_uc'}],
         [{'text':'TGTools • Stars / Premium / NFT','callback_data':'tgt_prices'}],
         [{'text':'💳  To‘lov va Stars','callback_data':'fragment_checkout'}],
@@ -695,7 +520,7 @@ def fragment_checkout_page(uid,send):
     else:
         text.append('Haqiqiy to‘lov ushbu akkaunt uchun faol emas. Bepul buyurtma so‘rovini yuborish mumkin.')
     text.append('Donat: Player ID, narx va YuPay depoziti tasdiqlansa, avval XTR to‘lovi, keyin yetkazish. Mijozning Stars to‘lovi YuPay USD yoki StarsAPI TON hamyonini darhol to‘ldirmaydi.')
-    text.append('Fragment orqali boshqa @username uchun Premium, Stars, kolleksion username va Portals NFT avtomatik yetkazilishi ulanmagan. Bu mahsulotlar uchun bot to‘lov olmaydi.')
+    text.append('Fragment orqali boshqa @username uchun Premium, Stars, kolleksion username va TGTools NFT avtomatik yetkazilishi ulanmagan. Bu mahsulotlar uchun bot to‘lov olmaydi.')
     try:
         game_ready=game_checkout.enabled(uid) and game_checkout.balance()>0
     except Exception:
@@ -817,7 +642,7 @@ def _fragment_names_live(mode='sale',query='',kind='username'):
         root='https://fragment.com/numbers' if kind=='number' else 'https://fragment.com/'
         req=urllib.request.Request(root+'?'+urllib.parse.urlencode(args),headers={
             'Accept':'text/html','User-Agent':'TelegramUsernameCatalog/1.0'},method='GET')
-        with urllib.request.build_opener(_PortalsNoRedirect()).open(req,timeout=6) as response:
+        with urllib.request.build_opener(_NoRedirect()).open(req,timeout=6) as response:
             raw=response.read(2000001)
         if len(raw)>2000000: raise ValueError('Username catalog too large')
         source=raw.decode('utf-8')
@@ -838,7 +663,7 @@ def fragment_numbers_page(mode='sale'):
         markup=premium.markup_percent()
         if markup is None: raise ValueError('Markup unavailable')
         items=_fragment_names_live(mode,kind='number')
-        fx=gram_uzs_rate() if items else None
+        fx=None
         lines.append(f'Ustama: {markup}%')
         for number,price in items[:8]:
             total=_username_quote(price,markup)
@@ -886,7 +711,7 @@ def fragment_names_page(mode='sale',query=''):
     try:
         markup=premium.markup_percent()
         items=_fragment_names_live(mode,query)
-        fx=gram_uzs_rate() if items else None
+        fx=None
         lines=['🏷 '+label,'Fragment • Ustama: '+str(markup)+'%']
         if query: lines.append('Qidiruv: @'+query)
         for username,price in items[:8]:
@@ -926,7 +751,7 @@ def username_card(mode,username):
         markup=premium.markup_percent()
         total=_username_quote(price,markup)
         title+=f'\nBozor narxi: {price} GRAM\nUstama: {markup}%\nHisoblangan narx: {total} GRAM\n'
-        fx=gram_uzs_rate()
+        fx=None
         if fx: title+='Taxminan '+uzs_display(total,fx)+'\n'
         contact=premium.support()
         if mode=='sale' and contact:
@@ -966,7 +791,7 @@ def fragment_api(path, payload, key):
             data=json.dumps(payload).encode() if payload is not None else b'',
             headers={'X-API-Key':key,'Content-Type':'application/json','Accept':'application/json'},
             method='POST')
-        with urllib.request.build_opener(_PortalsNoRedirect()).open(req,timeout=5) as resp:
+        with urllib.request.build_opener(_NoRedirect()).open(req,timeout=5) as resp:
             data=resp.read(256001)
     if len(data)>256000:
         raise ValueError('Provider response too large')
@@ -1082,9 +907,7 @@ def nft_page():
          [{'text':'⭐ Resale — Starsdagi NFTlar','callback_data':'resale:0'}],
          [{'text':'💎 NFTga yangilanadigan Giftlar','callback_data':'gpage:1:0'}],
          [{'text':'💎 Sotuvdagi TON NFTlar','callback_data':'tonmarket'},{'text':'📋 NFT Rent','callback_data':'tonrent'}],
-         [{'text':'🧮 NFT narxi va ustama','callback_data':'portals_quotes'}],
-         [{'text':'TGTools NFT kolleksiyalari','callback_data':'tgt_nft'}],
-         [{'text':'📈 NFT Trader','callback_data':'trader'},{'text':'💰 Earn GRAM','callback_data':'earn'}],
+         [{'text':'💎 TGTools NFT kolleksiyalari','callback_data':'tgt_nft'}],
          [{'text':'💳 To‘lov holati','callback_data':'payment_status'}],
          [{'text':'⬅️ Asosiy menyu','callback_data':'services'}]])
 
@@ -1153,99 +976,6 @@ def public_collectibles(user_id,send):
     rows.append([{'text':'⬅️ NFT','callback_data':'nft'}])
     return screen('\n\n'.join(text),rows)
 
-_portals_private_cache = {}
-
-def _portals_private_read(path, key):
-    if path not in ('/users/wallets/', '/nfts/search?is_owned=true&limit=20'):
-        raise ValueError('Read-only route not allowed')
-    with _portals_lock:
-        now = time.monotonic()
-        cached = _portals_private_cache.get(path)
-        if cached and now - cached[0] < 30:
-            return cached[1]
-        data = _portals_get(path,key)
-        _portals_private_cache[path] = (time.monotonic(),data)
-        return data
-
-
-def trader_menu(uid,owner):
-    rows = [[{'text':'📊 Jonli NFT narxlari','callback_data':'trader_market'}],
-            [{'text':'🧮 Stars sotuv narxi','callback_data':'portals_quotes'}],
-            [{'text':'💰 Earn / Staking','callback_data':'earn'}],
-            [{'text':'🛍 Portals rasmiy bozori','url':'https://t.me/portals'}]]
-    if role_for(uid,owner) != 'user':
-        rows.insert(0,[{'text':'💳 Portals balans','callback_data':'trader_wallet'},
-                       {'text':'💎 Mening Portals NFTlarim','callback_data':'trader_inventory'}])
-    rows.append([{'text':'⬅️ Asosiy menyu','callback_data':'services'}])
-    return screen('📈 NFT Trader\n━━━━━━━━━━━━━━\nJonli bozor va hisoblangan sotuv narxlari. Savdo valyutasi: GRAM.\n\n'
-                  'Avtomatik xarid, sotuv, pul yechish va NFT o‘tkazish faol emas. Foyda kafolatlanmaydi. '
-                  'Portals shaxsiy balansi va inventari faqat tasdiqlangan adminlarga ko‘rinadi.',rows)
-
-
-def trader_market():
-    rows = [[{'text':'🔄 Yangilash','callback_data':'trader_market'}],
-            [{'text':'⬅️ NFT Trader','callback_data':'trader'}]]
-    key = os.getenv('NFT_PROVIDER_API_KEY','').strip()
-    if not key:
-        return screen('Portals API ulanmagan.',rows)
-    try:
-        rate,items = _portals_quotes(key)
-        lines = ['📊 Portals — jonli NFT bozori',f'1 GRAM = {rate} USD']
-        for name,number,slug,price in items:
-            lines.append(f'{name} #{number}: {price} GRAM')
-        if not items: lines.append('Mos listing topilmadi.')
-        lines.append('Birinchi 8 ta mos listing, 60 soniyagacha kesh. Narx o‘zgarishi mumkin. Xarid qilinmaydi.')
-        return screen('\n\n'.join(lines),rows)
-    except Exception as error:
-        return screen('Portals bozorini o‘qib bo‘lmadi. '+portals_error_detail(error)+' Pul olinmaydi.',rows)
-
-
-def trader_private(name,uid,owner):
-    back = [[{'text':'⬅️ NFT Trader','callback_data':'trader'}]]
-    if role_for(uid,owner)=='user':
-        return screen('🔒 Portals shaxsiy hisobi faqat tasdiqlangan adminlar uchun.',back)
-    key = os.getenv('NFT_PROVIDER_API_KEY','').strip()
-    if not key: return screen('Portals API ulanmagan.',back)
-    try:
-        if name=='trader_wallet':
-            data = _portals_private_read('/users/wallets/',key)
-            balance = nft_decimal(data.get('balance'),Decimal(0),Decimal('100000000000'))
-            frozen = nft_decimal(data.get('frozen_funds'),Decimal(0),Decimal('100000000000'))
-            return screen(f'💰 Portals hamyoni\n\nMavjud: {balance} GRAM\nBand qilingan: {frozen} GRAM\n\n'
-                          'Bu API kaliti egasining Portals balansi; bot Stars balansidan alohida. Faqat ko‘rish.',
-                          [[{'text':'🔄 Yangilash','callback_data':'trader_wallet'}]]+back)
-        data = _portals_private_read('/nfts/search?is_owned=true&limit=20',key)
-        items = data.get('results')
-        if not isinstance(items,list): raise ValueError('Inventory invalid')
-        lines = ['💎 Portals shaxsiy inventari']
-        for item in items[:20]:
-            if not isinstance(item,dict) or item.get('is_owned') is not True: continue
-            label = str(item.get('name') or 'NFT')[:80]
-            number = item.get('external_collection_number')
-            if type(number) is not int or number<=0: continue
-            status = {'listed':'sotuvda','unlisted':'sotuvda emas'}.get(item.get('status'),'boshqa holat')
-            lines.append(f'{label} #{number} — {status}')
-        if len(lines)==1: lines.append('Birinchi sahifada NFT topilmadi.')
-        lines.append('Birinchi 20 ta NFT. Bu faqat ko‘rish rejimi.')
-        return screen('\n\n'.join(lines),[[{'text':'🔄 Yangilash','callback_data':'trader_inventory'}]]+back)
-    except Exception:
-        return screen('Portals hisobi ma’lumotlarini tekshirib bo‘lmadi. Balans yoki inventar noma’lum.',back)
-
-
-def earn_page():
-    return screen('💰 Earn GRAM / Staking\n━━━━━━━━━━━━━━\n'
-                  'GRAM Staking — Portals balansidagi GRAM uchun mukofot.\n'
-                  'Gift Staking — mos NFTlar uchun GRAM mukofoti.\n\n'
-                  'Minimal balans yoki NFT qiymati va faol staking talab qilinadi. Stavka o‘zgaradi; daromad kafolatlanmaydi.\n'
-                  'Ochiq Partners API hujjatlarida stakingni faollashtirish yoki mukofotni olish metodi ko‘rsatilmagan. '
-                  'Shu sababli staking holati, faollashtirish va claim rasmiy ilovada bajariladi.',
-                  [[{'text':'💰 Portals Earn / Staking','url':'https://t.me/portals'}],
-                   [{'text':'📘 GRAM Staking','url':'https://docs.portals.tg/staking/gram-staking'},
-                    {'text':'📘 Gift Staking','url':'https://docs.portals.tg/staking/gifts-staking'}],
-                   [{'text':'📈 NFT Trader','callback_data':'trader'}],
-                   [{'text':'⬅️ Asosiy menyu','callback_data':'services'}]])
-
-
 # YuPay Merchant API: authenticated read-only catalog and balance.
 # Real order creation intentionally disabled until fulfillment/receipt integration passes.
 _UC_ROOT='https://www.midasbuy.com/midasbuy/uz/buy/pubgm'
@@ -1269,7 +999,7 @@ def yupay_get(path,key):
         req=urllib.request.Request(_YUPAY_ROOT+path,headers={
             'Authorization':'Bearer '+key,'Accept':'application/json',
             'User-Agent':'DigitalMarketReadOnly/1.0'},method='GET')
-        with urllib.request.build_opener(_PortalsNoRedirect()).open(req,timeout=8) as response:
+        with urllib.request.build_opener(_NoRedirect()).open(req,timeout=8) as response:
             raw=response.read(16000001)
         if len(raw)>16000000: raise ValueError('YUPAY_TOO_LARGE')
         try:
@@ -1388,7 +1118,7 @@ def yupay_player_check(slug,player_id,server_id=None):
     req=urllib.request.Request(_YUPAY_ROOT+'/validate/player',data=json.dumps(payload).encode(),
         headers={'Authorization':'Bearer '+key,'Accept':'application/json','Content-Type':'application/json','User-Agent':'DigitalMarketReadOnly/1.0'},
         method='POST')
-    with urllib.request.build_opener(_PortalsNoRedirect()).open(req,timeout=8) as response:
+    with urllib.request.build_opener(_NoRedirect()).open(req,timeout=8) as response:
         raw=response.read(65537)
     if len(raw)>65536: raise ValueError('Response too large')
     data=json.loads(raw)
@@ -1564,11 +1294,10 @@ def provider_deposits_page(uid,owner):
     except Exception:
         lines.append('🎮 YuPay: balans tasdiqlanmadi.')
     try:
-        data=_portals_private_read('/users/wallets/',os.getenv('NFT_PROVIDER_API_KEY','').strip())
-        balance=nft_decimal(data.get('balance'),Decimal(0),Decimal('100000000000'))
-        lines.append(f'💎 Portals: {balance} GRAM')
+        balance=tgtools.wallet()
+        lines.append(f'💎 TGTools: {balance} TON')
     except Exception as error:
-        lines.append('💎 Portals: '+portals_error_detail(error))
+        lines.append('💎 TGTools: '+tgtools.error_label(error))
     try:
         data=fragment_api('/wallet/balance',None,fragment_key())
         ton=nft_decimal(data.get('balance_ton'),Decimal(0),Decimal('100000000000'))
@@ -1580,8 +1309,8 @@ def provider_deposits_page(uid,owner):
     if fx: lines.append('USD/UZS: Markaziy bank, '+date+'.')
     return screen('\n\n'.join(lines),[
         [{'text':'🎮 YuPay kabineti','url':'https://reseller.yupay.uz/'}],
-        [{'text':'⭐ StarsAPI kassa','callback_data':'fragment_wallet'},{'text':'💎 Portals hamyoni','callback_data':'trader_wallet'}],
-        [{'text':'🌐 StarsAPI','url':'https://starsapi.uz/'},{'text':'🌐 Portals','url':'https://t.me/portals'}],
+        [{'text':'⭐ StarsAPI kassa','callback_data':'fragment_wallet'},{'text':'💎 TGTools hamyoni','callback_data':'tgt_wallet'}],
+        [{'text':'🌐 StarsAPI','url':'https://starsapi.uz/'},{'text':'🌐 TGTools','url':'https://tg-tools.shop/'}],
         [{'text':'🔄 Yangilash','callback_data':'provider_deposits'}],
         [{'text':'⬅️ Admin panel','callback_data':'admin'}]])
 
@@ -1589,6 +1318,7 @@ def provider_deposits_page(uid,owner):
 def view(name,chat_id,user_id,owner=None,identity=None):
     if name=='tgt_prices': return tgtools.page()
     if name=='tgt_nft': return tgtools.nft_page()
+    if name=='tgt_wallet': return tgtools.wallet_page(user_id,owner)
     if name=='card_payment': return card_payment_page(user_id,owner)
     if name=='provider_deposits': return provider_deposits_page(user_id,owner)
     if name=='customer_wallet': return customer_wallet_page(user_id)
@@ -1607,10 +1337,10 @@ def view(name,chat_id,user_id,owner=None,identity=None):
     if uc_match: return donat_page(sid=uc_match[1],uid=user_id)
     tg_sku=re.fullmatch(r'tgsku:([A-Fa-f0-9-]{36})',name)
     if tg_sku: return donat_page(sid=tg_sku[1],telegram_only=True)
-    if name=='trader': return trader_menu(user_id,owner)
-    if name=='trader_market': return trader_market()
-    if name in ('trader_wallet','trader_inventory'): return trader_private(name,user_id,owner)
-    if name=='earn': return earn_page()
+    # Old message buttons remain harmless after provider retirement.
+    if name in ('trader','trader_market','portals_quotes'): return tgtools.nft_page()
+    if name in ('trader_wallet','trader_inventory'): return tgtools.wallet_page(user_id,owner)
+    if name=='earn': return main_menu(user_id,owner)
     if name=='fragment': return fragment_menu()
     if name in ('fragment_stars','stars'): return fragment_stars_page()
     if name=='fragment_names': return fragment_names_page()
@@ -1623,7 +1353,6 @@ def view(name,chat_id,user_id,owner=None,identity=None):
     if name=='fragment_other': return fragment_other_page()
     if name=='admin': return profile_page(user_id,owner,admin_only=True,identity=identity)
     if name in ('nft','gift'): return nft_page()
-    if name=='portals_quotes': return portals_quote_page()
     if name=='tonmarket': return ton_market.menu()
     if name=='tonrent': return ton_market.rent()
     if name=='smm': return smm_page()
@@ -2060,7 +1789,7 @@ def handle(update,send,owner=None):
         else:
             send('sendMessage',{'chat_id':chat['id'],'text':premium.TERMS})
         return
-    screens={'/deposit':'provider_deposits','/wallet':'customer_wallet','/donat':'pubg_uc','/uc':'pubg_uc','/numbers':'fragment_numbers','/usernames':'fragment_names','/trader':'trader','/earn':'earn','/fragment':'fragment','/admin':'admin','/profile':'account','/orders':'orders','/account':'account','/help':'guide','/support':'support','/premium':'premium','/gift':'gift','/nft':'nft','/smm':'smm','/channel':'channel'}
+    screens={'/deposit':'provider_deposits','/wallet':'customer_wallet','/donat':'pubg_uc','/uc':'pubg_uc','/numbers':'fragment_numbers','/usernames':'fragment_names','/trader':'tgt_nft','/fragment':'fragment','/admin':'admin','/profile':'account','/orders':'orders','/account':'account','/help':'guide','/support':'support','/premium':'premium','/gift':'gift','/nft':'nft','/smm':'smm','/channel':'channel'}
     selection='admin' if msg['text'].strip()=='🛡 Admin profil' else ('account' if msg['text'].strip()=='👤 Mening hisobim' else KEY_VIEWS.get(msg['text'].strip(),screens.get(command,'services')))
     if selection=='services':
         send_menu(chat['id'],user_id,send,owner,greet=command=='/start')
@@ -2108,12 +1837,8 @@ def ui_selftest():
         text,markup=donat_page(uid=42)
         assert 'demo' not in text.lower()
         assert not any('shopdemo:' in button.get('callback_data','') for row in markup['inline_keyboard'] for button in row)
-    from io import BytesIO
-    err=urllib.error.HTTPError('https://portal-market.com/partners/market/config',403,'test',{},BytesIO(b'{"code":"PARTNER_FREE_PLAN_CONDITIONS"}'))
-    with patch('urllib.request.build_opener') as opener,patch(__name__+'._portals_last_request',0):
-        opener.return_value.open.side_effect=err
-        try: _portals_get('/market/config','test-only')
-        except PortalsAccessError as exc:
-            assert exc.code==403 and exc.provider_code=='PARTNER_FREE_PLAN_CONDITIONS'
-        else: raise AssertionError('Portals access failure was ignored')
-    return 'PASS: blue marketplace, official Stars route, admin-only Hamyon info, premium sticker, live-only catalog, Portals access error classification, safe style fallback; no messages or payments sent'
+    for _,menu in (main_menu(42),fragment_menu(),nft_page(),profile_page(42,42,True)):
+        assert all(button.get('callback_data') not in ('earn','trader','trader_market','trader_wallet','trader_inventory','portals_quotes') and 'portals' not in button.get('url','').lower() for row in menu['inline_keyboard'] for button in row)
+    with patch.object(tgtools,'nft_page',return_value=('TGTools',{})):
+        assert view('portals_quotes',42,42)==('TGTools',{})
+    return 'PASS: blue marketplace, official Stars route, admin-only Hamyon info, premium sticker, live-only catalog, retired provider and Earn menu removal, safe style fallback; no messages or payments sent'
