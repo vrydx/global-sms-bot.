@@ -24,7 +24,9 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 def decimal(value):
-    if type(value) is int or isinstance(value,Decimal):
+    if type(value) is int:
+        value=str(value)
+    elif isinstance(value,Decimal):
         value=format(value,'f')
     if not isinstance(value,str) or not re.fullmatch(r'\d{1,12}(?:\.\d{1,8})?',value):
         raise ValueError('Invalid provider amount')
@@ -67,7 +69,7 @@ def request(root,path,headers,body=None,timeout=3,post=False):
     if len(data)>1000000:
         raise ValueError('Provider response too large')
     try:
-        data=json.loads(data)
+        data=json.loads(data,parse_float=Decimal)
     except (ValueError,UnicodeError):
         if status in (502,503,504) and (not post or path in ('/wallet/calculate','/wallet/balance','/stars/pricing','/premium/pricing') or path.startswith('/searchUser?username=')):
             return status,{}
@@ -208,7 +210,7 @@ def ton_reference():
         raise ValueError('TON reference outside bounds')
     return rate
 
-def tg_snapshot(kind,amount,username,quote=None,check_recipient=True):
+def tg_quote(kind,amount,username):
     if kind!='stars' or type(amount) is not int or not 50<=amount<=100 or not USERNAME.fullmatch(username):
         raise ValueError('TGTools pilot limits')
     with ThreadPoolExecutor(max_workers=4) as pool:
@@ -226,13 +228,28 @@ def tg_snapshot(kind,amount,username,quote=None,check_recipient=True):
         raise ValueError('Authenticated Stars TON price unavailable')
     cost=(unit*amount*Decimal('1.05')+Decimal('.10')).quantize(Decimal('.00000001'),rounding=ROUND_CEILING)
     usd=(cost*rate*Decimal('1.05')).quantize(Decimal('.000001'),rounding=ROUND_CEILING)
-    if not 0<cost<=30 or not 0<usd<=25 or b<cost:
-        raise ValueError('Insufficient TGTools reserve')
+    if not 0<cost<=30 or not 0<usd<=25:
+        raise ValueError('TGTools quote outside limits')
     import bot
     price=bot.fragment_price(usd)
     if not 1<=price<=10000:
         raise ValueError('Price outside pilot limit')
     return {'kind':kind,'username':username,'amount':amount,'price':price,'cost_usd':fmt(usd),'asset':'ton','asset_cost':fmt(cost)},b
+
+def tg_snapshot(kind,amount,username,quote=None,check_recipient=True):
+    record,b=tg_quote(kind,amount,username)
+    if b<decimal(record['asset_cost']):
+        raise ValueError('Insufficient TGTools reserve')
+    return record,b
+
+def tg_readiness():
+    # A quote and recipient lookup only; never create an order or debit funds.
+    try:
+        q,b=tg_quote('stars',50,'durov')
+        funded=b>=decimal(q['asset_cost'])
+        return 'TGTools checkout readiness: recipient and 50 Stars quote verified; reserve '+q['asset_cost']+' TON; funded='+str(funded)+'; invoice '+str(q['price'])+' XTR'
+    except Exception as e:
+        return 'TGTools checkout readiness unavailable: '+type(e).__name__
 
 def tg_offer(uid,kind,amount,username):
     if not enabled('tapi',uid) or kind!='stars' or type(amount) is not int or not 50<=amount<=100:
@@ -255,6 +272,8 @@ def tg_submit(row,send):
     for obj in tgtools.response_objects(detail):
         if 'transactionId' in obj:
             tid=tg_transaction_id(obj['transactionId'])
+            if ('costTon' in obj and tgtools.amount(obj['costTon'])>decimal(row['asset_cost'])):
+                return review(row,send)
             transition(row,'pending',provider_id=tid)
             return
     review(row,send)
@@ -310,6 +329,7 @@ def invoice(uid,oid,send):
         row=premium.bridge(p+'_lookup',uid=uid,id=oid).get('row')
         if not row or row['state']!='new':
             raise ValueError('Invalid order')
+        snapshot(row)
         title=label(row)[:32]
         recipient='@'+row['username']
         send('sendInvoice',{'chat_id':uid,'title':title,'description':('Qabul qiluvchi: '+recipient+'. To‘lovdan keyin avtomatik yetkazish. /terms /paysupport')[:255],'payload':oid,'provider_token':'','currency':'XTR','prices':[{'label':title,'amount':row['price']}],'start_parameter':secrets.token_hex(12)})
@@ -508,4 +528,15 @@ def selftest():
             try: tg_snapshot('stars',100,'example_user')
             except ValueError: pass
             else: raise AssertionError('Unfunded TGTools order accepted')
-    return 'PASS: StarsAPI and TGTools pilot checkout, tracked delivery, zero reserve, duplicate receipt, ambiguous payment guard; no purchases made'
+    with patch(__name__+'.enabled',return_value=True),patch.object(premium,'bridge',return_value={'row':{**t,'state':'new'}}),patch(__name__+'.snapshot',side_effect=ValueError('zero reserve')):
+        send=Mock()
+        invoice(42,t['id'],send)
+        assert send.call_args.args[0]=='sendMessage'
+        send.reset_mock()
+        precheckout({'id':'q1','from':{'id':42},'currency':'XTR','invoice_payload':t['id'],'total_amount':t['price']},send)
+        assert send.call_args.args[1]['ok'] is False
+    with patch(__name__+'.enabled',return_value=True),patch.object(premium,'bridge',side_effect=[{'row':{**t,'state':'new'}},{'ok':True}]),patch(__name__+'.snapshot',return_value=({'asset':'ton','cost_usd':'1.53','asset_cost':'2.2'},Decimal('3'))):
+        send=Mock()
+        precheckout({'id':'q2','from':{'id':42},'currency':'XTR','invoice_payload':t['id'],'total_amount':t['price']},send)
+        assert send.call_args.args[1]['ok'] is True
+    return 'PASS: StarsAPI and TGTools pilot checkout, funded XTR approval, zero reserve invoice rejection, tracked delivery, duplicate receipt, ambiguous payment guard; no purchases made'
