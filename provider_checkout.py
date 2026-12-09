@@ -243,13 +243,57 @@ def tg_snapshot(kind,amount,username,quote=None,check_recipient=True):
     return record,b
 
 def tg_readiness():
-    # A quote and recipient lookup only; never create an order or debit funds.
-    try:
-        q,b=tg_quote('stars',50,'durov')
-        funded=b>=decimal(q['asset_cost'])
-        return 'TGTools checkout readiness: recipient and 50 Stars quote verified; reserve '+q['asset_cost']+' TON; funded='+str(funded)+'; invoice '+str(q['price'])+' XTR'
-    except Exception as e:
-        return 'TGTools checkout readiness unavailable: '+type(e).__name__
+    # A read-only diagnostic: independent checks, no order or debit.
+    balance=None
+    unit=None
+    rate=None
+    recipient=False
+    lines=[]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        tasks={
+            'wallet':pool.submit(tgapi,'/api/wallet'),
+            'pricing':pool.submit(tgapi,'/api/purchase/prices'),
+            'TON/USD reference':pool.submit(ton_reference),
+            'recipient':pool.submit(tgapi,'/api/purchase/user/durov')
+        }
+        for name,task in tasks.items():
+            try:
+                data=task.result()
+                if name=='wallet':
+                    balance=tgtools.parse_wallet(data)
+                    lines.append('wallet verified')
+                elif name=='pricing':
+                    unit=tgtools.parse_prices(data).get('stars_price_ton')
+                    if unit is None or unit<=0:
+                        raise ValueError('Missing positive Stars TON price')
+                    lines.append('authenticated Stars price verified')
+                elif name=='TON/USD reference':
+                    rate=data
+                    lines.append('TON/USD reference verified')
+                else:
+                    for obj in tgtools.response_objects(data):
+                        if obj.get('found') is True and isinstance(obj.get('username'),str) and obj['username'].lstrip('@').lower()=='durov':
+                            recipient=True
+                    if not recipient:
+                        lines.append('recipient unavailable; fields '+tgtools.schema_keys(data))
+                    else:
+                        lines.append('recipient verified')
+            except Exception as error:
+                lines.append(name+' unavailable: '+type(error).__name__+(' HTTP '+str(error.code) if isinstance(error,urllib.error.HTTPError) else ''))
+    if balance is not None and unit is not None and rate is not None and recipient:
+        try:
+            import bot
+            cost=(unit*50*Decimal('1.05')+Decimal('.10')).quantize(Decimal('.00000001'),rounding=ROUND_CEILING)
+            usd=(cost*rate*Decimal('1.05')).quantize(Decimal('.000001'),rounding=ROUND_CEILING)
+            if not 0<cost<=30 or not 0<usd<=25:
+                raise ValueError('Outside pilot limits')
+            price=bot.fragment_price(usd)
+            if not 1<=price<=10000:
+                raise ValueError('Invalid invoice price')
+            lines.append('50 Stars reserve '+fmt(cost)+' TON; funded='+str(balance>=cost)+'; invoice '+str(price)+' XTR')
+        except Exception as error:
+            lines.append('invoice calculation unavailable: '+type(error).__name__)
+    return 'TGTools checkout readiness: '+'; '.join(lines)
 
 def tg_offer(uid,kind,amount,username):
     if not enabled('tapi',uid) or kind!='stars' or type(amount) is not int or not 50<=amount<=100:
