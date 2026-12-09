@@ -252,6 +252,51 @@ def ton_reference():
         raise ValueError('TON reference outside bounds')
     return rate
 
+_tg_catalog_cache=None
+_tg_catalog_lock=threading.Lock()
+
+def tg_calculate(kind,amount,prices,rate):
+    if kind=='stars' and type(amount) is int and 50<=amount<=100000:
+        unit=prices.get('stars_price_ton')
+        ton=unit*amount if unit is not None else None
+    elif kind=='premium' and type(amount) is int and amount in (3,6,12):
+        ton=prices.get('premium_'+str(amount)+'m_ton')
+    else:
+        raise ValueError('Unsupported product')
+    if ton is None or not 0<ton<=100000:
+        raise ValueError('Positive TON price unavailable')
+    reserve=(ton*Decimal('1.05')+Decimal('.10')).quantize(Decimal('.00000001'),rounding=ROUND_CEILING)
+    usd=(reserve*rate*Decimal('1.05')).quantize(Decimal('.000001'),rounding=ROUND_CEILING)
+    import bot
+    return {'ton':ton,'reserve':reserve,'usd':usd,'price':bot.fragment_price(usd)}
+
+def tg_catalog():
+    # Short-lived display cache only; checkout always rechecks live provider data.
+    global _tg_catalog_cache
+    with _tg_catalog_lock:
+        now=time.monotonic()
+        if _tg_catalog_cache and now-_tg_catalog_cache[0]<45:
+            return _tg_catalog_cache[1]
+        if not tgtools.configured():
+            return {}
+        try:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                price=pool.submit(tgapi,'/api/purchase/prices')
+                fx=pool.submit(ton_reference)
+                p=tgtools.parse_prices(price.result())
+                rate=fx.result()
+            rows={}
+            for kind,amount in [('stars',n) for n in (50,100,250,500,1000,2500)]+[('premium',n) for n in (3,6,12)]:
+                try:
+                    rows[(kind,amount)]=tg_calculate(kind,amount,p,rate)
+                except (ValueError,TypeError,ArithmeticError):
+                    continue
+            if rows:
+                _tg_catalog_cache=(time.monotonic(),rows)
+            return rows
+        except Exception:
+            return {}
+
 def tg_quote(kind,amount,username):
     if kind!='stars' or type(amount) is not int or not 50<=amount<=100 or not USERNAME.fullmatch(username):
         raise ValueError('TGTools pilot limits')
@@ -264,16 +309,12 @@ def tg_quote(kind,amount,username):
         p=tgtools.parse_prices(price.result())
         rate=fx.result()
         recipient.result()
-    # Authenticated per-star TON price only; reserve 0.10 TON plus 5% cost.
-    unit=p.get('stars_price_ton')
-    if unit is None or unit<=0:
-        raise ValueError('Authenticated Stars TON price unavailable')
-    cost=(unit*amount*Decimal('1.05')+Decimal('.10')).quantize(Decimal('.00000001'),rounding=ROUND_CEILING)
-    usd=(cost*rate*Decimal('1.05')).quantize(Decimal('.000001'),rounding=ROUND_CEILING)
+    calculated=tg_calculate(kind,amount,p,rate)
+    cost=calculated['reserve']
+    usd=calculated['usd']
     if not 0<cost<=30 or not 0<usd<=25:
         raise ValueError('TGTools quote outside limits')
-    import bot
-    price=bot.fragment_price(usd)
+    price=calculated['price']
     if not 1<=price<=10000:
         raise ValueError('Price outside pilot limit')
     return {'kind':kind,'username':username,'amount':amount,'price':price,'cost_usd':fmt(usd),'asset':'ton','asset_cost':fmt(cost)},b
@@ -337,7 +378,7 @@ def tg_offer(uid,kind,amount,username):
         return None
     record,_=tg_snapshot(kind,amount,username)
     oid=create('tapi',uid,record)
-    return {'text':'TGTools sinov xaridi • '+str(record['price'])+' ⭐','callback_data':'providerpay:'+oid}
+    return {'text':'🛒 Xarid • '+str(record['price'])+' ⭐','callback_data':'providerpay:'+oid}
 
 def tg_transaction_id(value):
     if type(value) is int:
@@ -628,4 +669,10 @@ def selftest():
     assert not tg_recipient_result({'isSuccess':True,'data':{'username':'example_user','found':True,'eligible':False,'premiumEligible':False,'starsEligible':False}},'example_user')
     with patch.dict(os.environ,{'TGTOOLS_PROBE_USERNAME':'example_user'}),patch(__name__+'.tgapi',return_value={'isSuccess':True,'data':{'username':'example_user','found':True,'eligible':True}}):
         assert tg_recipient_probe()==(True,'recipient username verified for Stars lookup (@example_user)')
-    return 'PASS: StarsAPI and TGTools pilot checkout, recipient eligibility and actual response envelope, funded XTR approval, zero reserve rejection, duplicate receipt guard; no purchases made'
+    with patch(__name__+'._tg_catalog_cache',None),patch.object(tgtools,'configured',return_value=True),patch(__name__+'.tgapi',return_value={'stars_price_ton':'0.02','premium_3m_ton':'15','premium_6m_ton':'20','premium_12m_ton':'38'}) as api,patch(__name__+'.ton_reference',return_value=Decimal('.8')):
+        catalog=tg_catalog()
+        assert len(catalog)==9 and catalog[('stars',50)]['ton']==1 and catalog[('premium',3)]['ton']==15
+        assert catalog[('stars',50)]['price']>0
+        assert tg_catalog()==catalog
+        assert api.call_count==1 and api.call_args.args[0]=='/api/purchase/prices'
+    return 'PASS: StarsAPI and TGTools live-price catalogue, pilot checkout, recipient eligibility, funded XTR approval, zero reserve rejection, duplicate receipt guard; no purchases made'
