@@ -15,6 +15,7 @@ import premium
 import business_shop
 import ton_market
 import stars_resale
+import game_checkout
 
 def screen(text, rows=None):
     return text, {'inline_keyboard': rows or [[{'text':'⬅️ Asosiy menyu','callback_data':'services'}]]}
@@ -215,6 +216,7 @@ def main_menu(user_id, owner=None):
         [{'text':'🌟 Stars olish','callback_data':'fragment_stars'},{'text':'📋 Buyurtmalar','callback_data':'orders'}],
         [{'text':'💳 To‘lovlar','callback_data':'fragment_checkout'},{'text':'📣 SMM','callback_data':'smm'}],
         [{'text':'📚 Qo‘llanma','callback_data':'guide'},{'text':'☎️ Yordam','callback_data':'support'}],
+        [{'text':'🧪 Bepul demo','callback_data':'shopdemo:0'},{'text':'🎮 Donat buyurtmalari','callback_data':'gameorders'}],
         [{'text':'📢 Rasmiy kanal','url':'https://t.me/davlatbei'}]]
     if role_for(user_id,owner)!='user':
         rows.append([{'text':'🛡 Admin panel','callback_data':'admin','style':'primary'},{'text':'💰 Depozitlar','callback_data':'provider_deposits'}])
@@ -1383,6 +1385,12 @@ def donat_page(brand_token=None,page=0,sid=None,telegram_only=False):
                         rows.append([{'text':'📋 Bepul xarid so‘rovi','url':'https://t.me/'+contact[1:]+'?text='+urllib.parse.quote(draft,safe='')}])
                     if not telegram_only:
                         rows.append([{'text':'🔍 Player ID tekshirish','callback_data':'gamecheck:'+token}])
+                        candidate=game_checkout.eligible(raw_catalog).get(sid)
+                        if candidate:
+                            title.append('Avtomatik xarid uchun sinov narxi: '+str(candidate['price'])+' ⭐. Haqiqiy savdo faqat yoqilgan, tasdiqlangan hisob va zaxira bilan.')
+                            if os.getenv('GAME_SALES_ENABLED')=='1':
+                                rows.append([{'text':'🛒 Stars orqali xarid','callback_data':'gamebuy:'+sid}])
+                        rows.append([{'text':'🧪 Bepul donat demo','callback_data':'shopdemo:0'}])
                     rows.append([{'text':'⬅️ Paketlar','callback_data':brand_prefix+':'+token+':0'}])
             elif brand_token:
                 brand=catalog.get(brand_token)
@@ -1419,7 +1427,9 @@ def donat_page(brand_token=None,page=0,sid=None,telegram_only=False):
             title.append('Narxlar 60 soniyagacha keshlanadi. So‘m narxi taxminiy; haqiqiy Telegram to‘lovi faqat Stars (XTR) orqali.')
         except Exception:
             title.append('YuPay katalogi tasdiqlanmadi. Soxta paket yoki narx ko‘rsatilmaydi.')
-    title.append('Avtomatik donat va to‘lov hali faol emas. Real buyurtma uchun provayder depoziti va yetkazish sinovi kerak.')
+    title.append('Avtomatik donat: '+('cheklangan sinov rejimi; zaxira va hisob tekshiriladi.' if os.getenv('GAME_SALES_ENABLED')=='1' else 'haqiqiy to‘lov yopiq; /demo bepul namoyish.'))
+    if not telegram_only and not sid:
+        rows.append([{'text':'🧪 Bepul donat demo','callback_data':'shopdemo:0'}])
     rows.append([{'text':'🔄 Yangilash','callback_data':'tgproducts:0' if telegram_only else 'pubg_uc'}])
     return screen('\n\n'.join(title),rows+back)
 
@@ -1663,12 +1673,19 @@ def handle(update,send,owner=None):
         except (TelegramError,ValueError):
             allowed=False
         if allowed:
-            premium.precheckout(q,send)
+            if str(q.get('invoice_payload','')).startswith('game:'):
+                game_checkout.precheckout(q,send)
+            else:
+                premium.precheckout(q,send)
         else:
             send('answerPreCheckoutQuery',{'pre_checkout_query_id':q['id'],'ok':False,'error_message':'Kanalga a’zo bo‘ling. Pul olinmadi.'})
         return
     if 'successful_payment' in update.get('message',{}):
-        premium.payment(update['message'],send)
+        msg=update['message']
+        if str(msg['successful_payment'].get('invoice_payload','')).startswith('game:'):
+            game_checkout.payment(msg,send)
+        else:
+            premium.payment(msg,send)
         return
     callback=update.get('callback_query')
     if callback:
@@ -1679,7 +1696,24 @@ def handle(update,send,owner=None):
         if chat.get('type')!='private' or not user_id or chat.get('id')!=user_id:
             return
         value=callback.get('data','')
+        demo=re.fullmatch(r'shopdemo:([0-3])',value)
+        if demo:
+            text,markup=game_checkout.demo(int(demo[1]))
+            try:
+                send('editMessageText',{'chat_id':chat['id'],'message_id':msg['message_id'],'text':text,'reply_markup':markup})
+            except (TelegramError,KeyError):
+                send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
+            return
         if not subscription_gate(chat['id'],user_id,send,msg,owner): return
+        if value=='gameorders':
+            try: text=game_checkout.orders(user_id)
+            except Exception: text='Donat buyurtmalari vaqtincha tekshirilmadi.'
+            send('sendMessage',{'chat_id':chat['id'],'text':text})
+            return
+        checkout=re.fullmatch(r'gamebuy:([a-fA-F0-9-]{36})',value)
+        if checkout:
+            game_checkout.prompt(user_id,checkout[1],send)
+            return
         if value=='fragment_checkout':
             text,markup=fragment_checkout_page(user_id,send)
             if msg.get('text') and msg.get('message_id'):
@@ -1825,7 +1859,16 @@ def handle(update,send,owner=None):
     if command=='/id':
         send('sendMessage',{'chat_id':chat['id'],'text':f'🆔 Sizning Telegram ID: {user_id}'})
         return
+    if command=='/demo':
+        text,markup=game_checkout.demo()
+        send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
+        return
     if command not in ('/paysupport','/terms') and not subscription_gate(chat['id'],user_id,send,owner=owner): return
+    if command=='/gameorders':
+        try: text=game_checkout.orders(user_id)
+        except Exception: text='Donat buyurtmalari vaqtincha tekshirilmadi.'
+        send('sendMessage',{'chat_id':chat['id'],'text':text})
+        return
     if command in ('/tonwallet','/tokens'):
         parts=msg['text'].strip().split(maxsplit=1)
         address=parts[1] if len(parts)==2 else ''
@@ -1849,6 +1892,7 @@ def handle(update,send,owner=None):
         send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
         return
     if not command.startswith('/'):
+        if game_checkout.reply(user_id,msg,send): return
         checked=game_check_reply(user_id,msg)
         if checked is not None:
             text,markup=checked
