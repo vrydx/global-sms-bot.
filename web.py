@@ -158,6 +158,9 @@ def main():
                 update=json.loads(self.rfile.read(n))
                 if not isinstance(update,dict): return self.reply(400)
                 bot.handle(update,send,owner)
+                msg=update.get('message')
+                if isinstance(msg,dict) and isinstance(msg.get('text'),str) and msg['text'].split(maxsplit=1)[:1]==['/start']:
+                    print('Shop webhook: /start processed',flush=True)
             except (ValueError,KeyError,TypeError):
                 return self.reply(400)
             except bot.TelegramError:
@@ -174,6 +177,21 @@ def main():
             if urlparse(base).scheme!='https' or not urlparse(base).netloc:
                 raise SystemExit('Set PUBLIC_BASE_URL to your HTTPS service URL.')
             identity=send('getMe')
+            if str(identity.get('username','')).casefold()!='fhjjkobot':
+                raise SystemExit('Unexpected bot identity; refusing to change webhook.')
+            expected_webhook=base+'/telegram'
+            try:
+                previous=send('getWebhookInfo',{})
+                current=previous.get('url','')
+                if current==expected_webhook:
+                    print('Webhook ownership: already points to this shop',flush=True)
+                elif not current:
+                    print('Webhook ownership: missing (may be polling elsewhere)',flush=True)
+                else:
+                    print('Webhook ownership: previously pointed elsewhere',flush=True)
+                print('Webhook prior pending updates: '+str(previous.get('pending_update_count','unknown')),flush=True)
+            except Exception as error:
+                print('Webhook ownership check failed: '+type(error).__name__,flush=True)
             bot.prepare_join_links(send,identity['id'])
             # Read-only diagnostics; do not create invoices or spend Stars at startup.
             print('Shop ledger: '+premium.store_health(),flush=True)
@@ -335,8 +353,12 @@ def main():
                 print('Bot command menu updated.', flush=True)
             except bot.TelegramError as error:
                 print('Command menu could not be updated: '+str(error), flush=True)
-            send('setWebhook',{'url':base+'/telegram','secret_token':secret,'allowed_updates':['message','callback_query','pre_checkout_query','business_connection']})
+            configured=send('setWebhook',{'url':expected_webhook,'secret_token':secret,'drop_pending_updates':False,'allowed_updates':['message','callback_query','pre_checkout_query','business_connection']})
+            actual=send('getWebhookInfo',{})
+            if configured is not True or actual.get('url')!=expected_webhook:
+                raise SystemExit('Webhook ownership not confirmed.')
             print('Webhook configured for @'+identity.get('username','bot'),flush=True)
+            print('Webhook verification: exact shop URL confirmed; pending='+str(actual.get('pending_update_count','unknown')),flush=True)
         else:
             print('Waiting for a new TELEGRAM_BOT_TOKEN in environment.',flush=True)
         server.serve_forever()
