@@ -205,18 +205,19 @@ del _finance_test,_finance_refunds
 
 
 def main_menu(user_id, owner=None):
-    status='Sinov rejimi' if premium.enabled() and premium.pilot_allowed(user_id) else 'Katalog va bepul so‘rovlar'
+    native_active=premium.enabled() and premium.pilot_allowed(user_id)
+    status=('Avval to‘lov • Telegram Stars' if premium.pay_first_allowed() else 'Telegram Stars • zaxira tekshiriladi') if native_active else 'Katalog va bepul so‘rovlar'
     rows=[
-        [{'text':'🛍 Fragment Market','callback_data':'fragment','style':'primary'}],
+        [{'text':'🎮 Donat Market','callback_data':'pubg_uc','style':'primary'},{'text':'🌟 Stars','callback_data':'fragment_stars','style':'primary'}],
+        [{'text':'🛍 Fragment Market','callback_data':'fragment'},{'text':'💳 To‘lov','callback_data':'fragment_checkout'}],
         [{'text':'⭐ Premium','callback_data':'premium'},{'text':'🎁 Gift','callback_data':'gift'}],
         [{'text':'💎 NFT Market','callback_data':'nft'},{'text':'🏷 Username Market','callback_data':'fragment_names'}],
-        [{'text':'📱 Collectible +888','callback_data':'fragment_numbers'},{'text':'🎮 Donat Market','callback_data':'pubg_uc'}],
+        [{'text':'📱 Collectible +888','callback_data':'fragment_numbers'},{'text':'🎮 Donat buyurtmalari','callback_data':'gameorders'}],
         [{'text':'📈 NFT Trader','callback_data':'trader'},{'text':'💰 Earn GRAM','callback_data':'earn'}],
         [{'text':'👤 Profil','callback_data':'account'},{'text':'💳 Hamyon va tarix','callback_data':'customer_wallet'}],
-        [{'text':'🌟 Stars olish','callback_data':'fragment_stars'},{'text':'📋 Buyurtmalar','callback_data':'orders'}],
-        [{'text':'💳 To‘lovlar','callback_data':'fragment_checkout'},{'text':'📣 SMM','callback_data':'smm'}],
+        [{'text':'📋 Buyurtmalar','callback_data':'orders'},{'text':'📣 SMM','callback_data':'smm'}],
         [{'text':'📚 Qo‘llanma','callback_data':'guide'},{'text':'☎️ Yordam','callback_data':'support'}],
-        [{'text':'💳 HUMO / UZCARD','callback_data':'card_payment'},{'text':'🎮 Donat buyurtmalari','callback_data':'gameorders'}],
+        [{'text':'💳 HUMO / UZCARD','callback_data':'card_payment'},{'text':'💳 To‘lov holati','callback_data':'payment_status'}],
         [{'text':'📢 Rasmiy kanal','url':'https://t.me/davlatbei'}]]
     if role_for(user_id,owner)!='user':
         rows.append([{'text':'🛡 Admin panel','callback_data':'admin','style':'primary'},{'text':'💰 Depozitlar','callback_data':'provider_deposits'}])
@@ -557,7 +558,7 @@ def fragment_menu():
              + line + '\n\n'
              'Hisoblangan narxda ustama va xarajat zaxirasi hisobga olinadi.\n'
              'StarsAPI: '+provider_status+'\nPortals: '+nft_status+'\n\n'
-             'Avtomatik provayder savdosi hali ochilmagan. To‘lov olinmaydi.')
+             'Telegram Premium va Gift uchun to‘lov bo‘limini oching. Tashqi StarsAPI va Portals mahsulotlari hozir narx so‘rovi rejimida; zaxira va yetkazish tasdiqlanmaguncha pul olinmaydi.')
     rows = [[{'text':f'⭐ Premium {m} oy','callback_data':f'fragselect:premium:{m}'} for m in (3,6,12)],
             [{'text':'🌟 Stars paketlari','callback_data':'fragment_stars'},{'text':'📋 NFT Rent','callback_data':'tonrent'}],
             [{'text':'🎁 Gift','callback_data':'gift'},{'text':'📈 NFT Trader','callback_data':'trader'}],
@@ -615,7 +616,9 @@ def fragment_checkout_page(uid,send):
             text.append('To‘lov zaxirasi tasdiqlanmadi. Hisob-faktura chiqarilmadi.')
     else:
         text.append('Haqiqiy to‘lov ushbu akkaunt uchun faol emas. Bepul buyurtma so‘rovini yuborish mumkin.')
-    text.append('Fragment orqali boshqa @username uchun Premium, kolleksion username va Portals NFT avtomatik yetkazilishi ulanmagan. Bu mahsulotlar uchun bot to‘lov olmaydi.')
+    text.append('Donat: Player ID, narx va YuPay depoziti tasdiqlansa, avval XTR to‘lovi, keyin yetkazish. Mijozning Stars to‘lovi YuPay USD yoki StarsAPI TON hamyonini darhol to‘ldirmaydi.')
+    text.append('Fragment orqali boshqa @username uchun Premium, Stars, kolleksion username va Portals NFT avtomatik yetkazilishi ulanmagan. Bu mahsulotlar uchun bot to‘lov olmaydi.')
+    rows.append([{'text':'🎮 Donat Market','callback_data':'pubg_uc'},{'text':'🌟 Stars','callback_data':'fragment_stars'}])
     rows.append([{'text':'💳 HUMO / UZCARD — ma’lumot','callback_data':'card_payment'}])
     rows.extend([[{'text':'⭐ Premium / bepul so‘rov','callback_data':'premium'},{'text':'🎁 Gift','callback_data':'gift'}],
                  [{'text':'🏷 Username Market','callback_data':'fragment_names'},{'text':'💎 NFT','callback_data':'nft'}],
@@ -628,7 +631,7 @@ def fragment_stars_page():
     return screen('🌟 Telegram Stars • StarsAPI\n━━━━━━━━━━━━━━━━\n'
                   'Miqdorni tanlang va qabul qiluvchi @username yozing. '
                   'Bot provayderdan joriy narxni tekshiradi, so‘mdagi hisobni ko‘rsatadi. '
-                  'Bu bepul so‘rov; xarid va to‘lov hali faol emas.',
+                  'Bu bepul narx so‘rovi. Bot orqali tashqi yetkazish hali faol emas. O‘zingiz uchun Starsni rasmiy Telegram orqali olishingiz mumkin.',
                   [[{'text':str(n)+' ⭐','callback_data':'fragselect:stars:'+str(n)} for n in (50,100,250)],
                    [{'text':str(n)+' ⭐','callback_data':'fragselect:stars:'+str(n)} for n in (500,1000,2500)],
                    [{'text':'🔢 Boshqa miqdor','callback_data':'fragselect:stars:0'}],
@@ -926,6 +929,7 @@ def fragment_quote_page(product, amount, recipient):
         if product=='premium':
             rows.append([{'text':'⭐ Telegram Premium to‘lovi (o‘zimga)','callback_data':'fragment_checkout'}])
         else:
+            rows.append([{'text':'🌟 Rasmiy Stars olish','url':'https://t.me/PremiumBot'}])
             rows.append([{'text':'⬅️ Stars paketlari','callback_data':'fragment_stars'}])
         return screen(title+f'\nProvayder tannarxi: {total} USD (gazsiz)\n'
                       f'Ustama: {markup}%\nHisoblangan sotuv narxi: {uzs} (taxminiy) / {quote:,} ⭐\n'
@@ -1455,7 +1459,10 @@ def donat_page(brand_token=None,page=0,sid=None,telegram_only=False,uid=None):
             title.append('Narxlar 60 soniyagacha keshlanadi. So‘m narxi taxminiy; haqiqiy Telegram to‘lovi faqat Stars (XTR) orqali.')
         except Exception:
             title.append('YuPay katalogi tasdiqlanmadi. Soxta paket yoki narx ko‘rsatilmaydi.')
-    title.append('Avtomatik donat: '+('cheklangan sinov rejimi; zaxira va hisob tekshiriladi.' if os.getenv('GAME_SALES_ENABLED')=='1' else 'haqiqiy to‘lov yopiq; /demo bepul namoyish.'))
+    if not telegram_only:
+        title.append('Xarid tartibi: paket → Player ID → zaxira tekshiruvi → Stars (XTR) to‘lovi → yetkazish.')
+        title.append('Avtomatik donat: '+('hisob va provayder zaxirasi tekshiriladi.' if uid is not None and game_checkout.enabled(uid) else 'bu hisob uchun haqiqiy to‘lov hozir faol emas. Bepul so‘rov yoki demo mavjud.'))
+        rows.append([{'text':'📋 Donat buyurtmalarim','callback_data':'gameorders'},{'text':'💳 To‘lov','callback_data':'fragment_checkout'}])
     if not telegram_only and not sid:
         rows.append([{'text':'🧪 Bepul donat demo','callback_data':'shopdemo:0'}])
     rows.append([{'text':'🔄 Yangilash','callback_data':'tgproducts:0' if telegram_only else 'pubg_uc'}])
@@ -1502,13 +1509,13 @@ def view(name,chat_id,user_id,owner=None,identity=None):
     if name=='customer_wallet': return customer_wallet_page(user_id)
     if name=='tonwallet': return ton_market.wallet_page()
     if name=='tontokens': return ton_market.tokens_page()
-    if name=='pubg_uc' or name.startswith('ucpack:'): return donat_page()
+    if name=='pubg_uc' or name.startswith('ucpack:'): return donat_page(uid=user_id)
     tg_match=re.fullmatch(r'tgproducts:(\d{1,5})',name)
     if tg_match: return donat_page(page=int(tg_match[1]),telegram_only=True)
     donat_match=re.fullmatch(r'donat:(\d{1,5})',name)
-    if donat_match: return donat_page(page=int(donat_match[1]))
+    if donat_match: return donat_page(page=int(donat_match[1]),uid=user_id)
     brand_match=re.fullmatch(r'donatbrand:([a-f0-9]{16}):(\d{1,5})',name)
-    if brand_match: return donat_page(brand_token=brand_match[1],page=int(brand_match[2]))
+    if brand_match: return donat_page(brand_token=brand_match[1],page=int(brand_match[2]),uid=user_id)
     tg_brand=re.fullmatch(r'tgbrand:([a-f0-9]{16}):(\d{1,5})',name)
     if tg_brand: return donat_page(brand_token=tg_brand[1],page=int(tg_brand[2]),telegram_only=True)
     uc_match=re.fullmatch(r'ucsku:([A-Fa-f0-9-]{36})',name)
