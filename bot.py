@@ -17,11 +17,11 @@ import ton_market
 import stars_resale
 import game_checkout
 
-def green_keyboard(rows):
-    return [[{**button,'style':'danger' if button.get('style')=='danger' else 'success'} for button in row] for row in rows]
+def blue_keyboard(rows):
+    return [[{**button,'style':'danger' if button.get('style')=='danger' else 'primary'} for button in row] for row in rows]
 
 def screen(text, rows=None):
-    return text, {'inline_keyboard': green_keyboard(rows or [[{'text':'⬅️ Asosiy menyu','callback_data':'services'}]])}
+    return text, {'inline_keyboard': blue_keyboard(rows or [[{'text':'⬅️ Asosiy menyu','callback_data':'services'}]])}
 
 MAIN_KEYS = [
     ['🛍 Fragment Market', '🏷 Username Market'],
@@ -211,27 +211,30 @@ def main_menu(user_id, owner=None):
     native_active=premium.enabled() and premium.pilot_allowed(user_id)
     status=('Avval to‘lov • Telegram Stars' if premium.pay_first_allowed() else 'Telegram Stars • zaxira tekshiriladi') if native_active else 'Katalog va bepul so‘rovlar'
     rows=[
-        [{'text':'🎮 Donat Market','callback_data':'pubg_uc','style':'primary'},{'text':'🌟 Stars','callback_data':'fragment_stars','style':'primary'}],
-        [{'text':'🛍 Fragment Market','callback_data':'fragment'},{'text':'💳 To‘lov','callback_data':'fragment_checkout'}],
-        [{'text':'⭐ Premium','callback_data':'premium'},{'text':'🎁 Gift','callback_data':'gift'}],
-        [{'text':'💎 NFT Market','callback_data':'nft'},{'text':'🏷 Username Market','callback_data':'fragment_names'}],
-        [{'text':'📱 Collectible +888','callback_data':'fragment_numbers'},{'text':'🎮 Donat buyurtmalari','callback_data':'gameorders'}],
+        [{'text':'✦  Fragment Market','callback_data':'fragment'}],
+        [{'text':'🌟  Telegram Stars','callback_data':'fragment_stars'}],
+        [{'text':'⭐  Telegram Premium','callback_data':'premium'}],
+        [{'text':'🎮  Donat Market • UC / Diamonds','callback_data':'pubg_uc'}],
+        [{'text':'💎  Gift & NFT Market','callback_data':'nft'}],
+        [{'text':'🏷  Username Market','callback_data':'fragment_names'}],
+        [{'text':'📱  Collectible +888','callback_data':'fragment_numbers'}],
         [{'text':'📈 NFT Trader','callback_data':'trader'},{'text':'💰 Earn GRAM','callback_data':'earn'}],
-        [{'text':'👤 Profil','callback_data':'account'},{'text':'💳 Hamyon va tarix','callback_data':'customer_wallet'}],
-        [{'text':'📋 Buyurtmalar','callback_data':'orders'},{'text':'📣 SMM','callback_data':'smm'}],
-        [{'text':'📚 Qo‘llanma','callback_data':'guide'},{'text':'☎️ Yordam','callback_data':'support'}],
-        [{'text':'💳 HUMO / UZCARD','callback_data':'card_payment'},{'text':'💳 To‘lov holati','callback_data':'payment_status'}],
-        [{'text':'📢 Rasmiy kanal','url':'https://t.me/davlatbei'}]]
+        [{'text':'💳  To‘lov va karta usullari','callback_data':'fragment_checkout'}],
+        [{'text':'👤 Profil','callback_data':'account'},{'text':'💳 Hamyon','callback_data':'customer_wallet'}],
+        [{'text':'📋 Buyurtmalar','callback_data':'orders'},{'text':'🎮 Donat tarixi','callback_data':'gameorders'}],
+        [{'text':'📣 SMM','callback_data':'smm'},{'text':'📚 Qo‘llanma','callback_data':'guide'}],
+        [{'text':'💳 Karta orqali Stars','callback_data':'card_payment'},{'text':'💳 To‘lov holati','callback_data':'payment_status'}],
+        [{'text':'☎️ Yordam','callback_data':'support'},{'text':'📢 Kanal','url':'https://t.me/davlatbei'}]]
     if role_for(user_id,owner)!='user':
-        rows.append([{'text':'🛡 Admin panel','callback_data':'admin','style':'primary'},{'text':'💰 Depozitlar','callback_data':'provider_deposits'}])
-    return screen('✦ Abdullokh × Davlatbek\n━━━━━━━━━━━━━━━━\n'
-                  'Telegram Digital Market\n\n'
-                  '⭐ Premium  •  🎁 Gift  •  💎 NFT\n'
-                  '🏷 Username  •  📈 Trader  •  💰 Earn\n'
-                  '🎮 Donat Market  •  📱 Collectible +888\n\n'
+        rows.append([{'text':'🛡 Admin panel','callback_data':'admin'},{'text':'💰 Depozitlar','callback_data':'provider_deposits'}])
+    return screen('✦ Abdullokh × Davlatbek\n'
+                  'Telegram Digital Market\n'
+                  '━━━━━━━━━━━━━━━━━━━━\n\n'
+                  'DIGITAL MARKETPLACE\n'
+                  'Stars • Premium • Game top-up\n'
+                  'Gifts • Collectibles • Usernames\n\n'
                   f'🆔 {user_id}\n💳 {status}\n\n'
-                  'Kerakli bo‘limni tanlang.',rows)
-
+                  'Quyidagi bo‘limlardan birini tanlang.',rows)
 
 _welcome_lock=threading.Lock()
 _welcome_last=OrderedDict()
@@ -583,41 +586,46 @@ def fragment_back():
 
 
 def fragment_menu():
-    line='Premium va Stars narxi — paket tanlanganda API orqali tekshiriladi.'
-    provider_status = ('API kaliti bor — tekshiruv talab qilinadi' if fragment_key() else 'API kaliti ulanmagan')
-    nft_status = ('API kaliti bor — tekshiruv talab qilinadi' if os.getenv('NFT_PROVIDER_API_KEY','').strip() else 'API kaliti ulanmagan')
-    title = ('🛍 FRAGMENT MARKET\n━━━━━━━━━━━━━━\n'
-             'Premium • Gift • NFT • Username\n'
-             + line + '\n\n'
-             'Hisoblangan narxda ustama va xarajat zaxirasi hisobga olinadi.\n'
-             'StarsAPI: '+provider_status+'\nPortals: '+nft_status+'\n\n'
-             'Telegram Premium va Gift uchun to‘lov bo‘limini oching. Tashqi StarsAPI va Portals mahsulotlari hozir narx so‘rovi rejimida; zaxira va yetkazish tasdiqlanmaguncha pul olinmaydi.')
-    rows = [[{'text':f'⭐ Premium {m} oy','callback_data':f'fragselect:premium:{m}'} for m in (3,6,12)],
-            [{'text':'🌟 Stars paketlari','callback_data':'fragment_stars'},{'text':'📋 NFT Rent','callback_data':'tonrent'}],
-            [{'text':'🎁 Gift','callback_data':'gift'},{'text':'📈 NFT Trader','callback_data':'trader'}],
-            [{'text':'💰 Earn GRAM','callback_data':'earn'}],
-            [{'text':'💎 NFT market','callback_data':'nft'},{'text':'🧮 NFT narxi','callback_data':'portals_quotes'}],
-            [{'text':'🏷 Kolleksion username','callback_data':'fragment_names'},{'text':'📱 +888 raqamlar','callback_data':'fragment_numbers'}],
-            [{'text':'💳 Avtomatik Stars to‘lovi','callback_data':'fragment_checkout'}],
-            [{'text':'🎮 Donat Market','callback_data':'pubg_uc'},{'text':'📣 Boshqa xizmatlar','callback_data':'fragment_other'}],
-            [{'text':'📋 Buyurtmalarim','callback_data':'orders'},{'text':'👤 Profil','callback_data':'account'}],
-            [{'text':'⬅️ Asosiy menyu','callback_data':'services'}]]
-    return screen(title, rows)
-
+    provider_status='narx so‘rovi mavjud' if fragment_key() else 'API kaliti ulanmagan'
+    nft_status='katalog so‘rovi mavjud' if os.getenv('NFT_PROVIDER_API_KEY','').strip() else 'API kaliti ulanmagan'
+    title=('✦ FRAGMENT MARKET\n━━━━━━━━━━━━━━━━━━━━\n\n'
+           'TELEGRAM DIGITAL ASSETS\n'
+           'Stars • Premium • Collectibles • Username\n\n'
+           'StarsAPI: '+provider_status+'\nPortals: '+nft_status+'\n\n'
+           'Jonli narx va mavjudlik paket tanlanganda tekshiriladi. '
+           'Telegram Premium va Gift uchun XTR to‘lov bo‘limi mavjud. '
+           'Tashqi provayder yetkazishi tasdiqlanmaguncha pul olinmaydi.')
+    rows=[
+        [{'text':'🌟  Telegram Stars','callback_data':'fragment_stars'}],
+        [{'text':'⭐  Premium obunalari','callback_data':'premium'}],
+        [{'text':str(m)+' oy • narx', 'callback_data':f'fragselect:premium:{m}'} for m in (3,6,12)],
+        [{'text':'🎁  Gift & Collectibles','callback_data':'gift'}],
+        [{'text':'💎  NFT Market','callback_data':'nft'}],
+        [{'text':'🏷  Username Market','callback_data':'fragment_names'}],
+        [{'text':'📱  +888 raqamlar','callback_data':'fragment_numbers'}],
+        [{'text':'📈 NFT Trader','callback_data':'trader'},{'text':'📋 NFT Rent','callback_data':'tonrent'}],
+        [{'text':'💰 Earn GRAM','callback_data':'earn'},{'text':'🧮 NFT narxi','callback_data':'portals_quotes'}],
+        [{'text':'🎮  Game Donat','callback_data':'pubg_uc'}],
+        [{'text':'💳  To‘lov va Stars','callback_data':'fragment_checkout'}],
+        [{'text':'📋 Buyurtmalar','callback_data':'orders'},{'text':'👤 Profil','callback_data':'account'}],
+        [{'text':'📣 Boshqa xizmatlar','callback_data':'fragment_other'}],
+        [{'text':'⬅️ Asosiy menyu','callback_data':'services'}]]
+    return screen(title,rows)
 
 def card_payment_page(uid,owner=None):
-    lines=['💳 HUMO / UZCARD','━━━━━━━━━━━━━━━━',
-           'HamyonAPI HUMO va UZCARD kartalariga kelgan pulni aniqlaydi. Kartadan o‘zi mablag‘ yechmaydi.',
-           'Telegram ichida UC, Stars, Premium va boshqa raqamli mahsulotlar faqat Telegram Stars (XTR) orqali to‘lanadi. HUMO/UZCARD orqali ushbu mahsulotlarga bevosita to‘lov qabul qilinmaydi.',
-           'Stars sotib olishda Telegram taklif qilgan rasmiy to‘lov usullaridan foydalaning. Karta qo‘llab-quvvatlanishi to‘lov oynasida ko‘rinadi. Karta raqami, CVV yoki SMS kodini bu botga yubormang.']
-    rows=[[{'text':'⭐ Stars olish (rasmiy)','url':'https://t.me/PremiumBot'}],
-          [{'text':'🎮 Donat Market','callback_data':'pubg_uc'},{'text':'⭐ Premium','callback_data':'premium'}]]
+    lines=['💳 TO‘LOV USULLARI','━━━━━━━━━━━━━━━━━━━━',
+           '01 • Bank kartasi orqali Stars olish\nTelegram ilovasi yoki rasmiy @PremiumBot taqdim etgan to‘lov oynasini oching. Mavjud karta usullari mamlakat va qurilmaga bog‘liq.',
+           '02 • Mahsulot uchun to‘lov\nStars balansini to‘ldirgach, botga qayting va mahsulotni tanlang. Raqamli mahsulotlar Telegram Stars (XTR) orqali to‘lanadi.',
+           'HUMO / UZCARD qo‘llanishi rasmiy to‘lov oynasida ko‘rsatiladi; bu bot kartadan o‘zi pul yechmaydi. Karta raqami, CVV va SMS kodini bu botga yubormang.']
+    rows=[[{'text':'💳  Rasmiy Stars olish','url':'https://t.me/PremiumBot'}],
+          [{'text':'🛒  Mahsulot uchun Stars to‘lovi','callback_data':'fragment_checkout'}],
+          [{'text':'🌟 Stars paketlari','callback_data':'fragment_stars'},{'text':'🎮 Donat','callback_data':'pubg_uc'}],
+          [{'text':'📋 Buyurtmalar','callback_data':'orders'},{'text':'☎️ To‘lov yordami','callback_data':'paysupport'}]]
     if role_for(uid,owner)!='user':
-        lines.append('Administrator: HamyonAPI do‘kon sozlamalarini rasmiy kabinetda tekshiring. Provayder depozitlari alohida to‘ldiriladi.')
-        rows.append([{'text':'HamyonAPI sozlamalari','url':'https://hamyon-api.uz/'},{'text':'Depozitlar','callback_data':'provider_deposits'}])
+        lines.append('ADMIN: HamyonAPI HUMO/UZCARD kirimlarini kuzatadi. Telegram raqamli mahsulotlari uchun to‘g‘ridan-to‘g‘ri karta to‘lovi yoqilmagan. Provayder depozitlari alohida to‘ldiriladi.')
+        rows.append([{'text':'HamyonAPI kabineti','url':'https://hamyon-api.uz/'},{'text':'Depozitlar','callback_data':'provider_deposits'}])
     rows.append([{'text':'⬅️ Asosiy menyu','callback_data':'services'}])
     return screen('\n\n'.join(lines),rows)
-
 
 def fragment_checkout_page(uid,send):
     # This page routes only to the existing durable Telegram XTR checkout.
@@ -652,7 +660,7 @@ def fragment_checkout_page(uid,send):
     text.append('Donat: Player ID, narx va YuPay depoziti tasdiqlansa, avval XTR to‘lovi, keyin yetkazish. Mijozning Stars to‘lovi YuPay USD yoki StarsAPI TON hamyonini darhol to‘ldirmaydi.')
     text.append('Fragment orqali boshqa @username uchun Premium, Stars, kolleksion username va Portals NFT avtomatik yetkazilishi ulanmagan. Bu mahsulotlar uchun bot to‘lov olmaydi.')
     rows.append([{'text':'🎮 Donat Market','callback_data':'pubg_uc'},{'text':'🌟 Stars','callback_data':'fragment_stars'}])
-    rows.append([{'text':'💳 HUMO / UZCARD — ma’lumot','callback_data':'card_payment'}])
+    rows.insert(0,[{'text':'💳  Karta orqali Stars olish • rasmiy','callback_data':'card_payment'}])
     rows.extend([[{'text':'⭐ Premium / bepul so‘rov','callback_data':'premium'},{'text':'🎁 Gift','callback_data':'gift'}],
                  [{'text':'🏷 Username Market','callback_data':'fragment_names'},{'text':'💎 NFT','callback_data':'nft'}],
                  [{'text':'📋 Buyurtmalarim','callback_data':'orders'},{'text':'💳 To‘lov holati','callback_data':'payment_status'}],
@@ -1604,13 +1612,13 @@ class TelegramError(Exception):
     pass
 
 def menu_payload(method,payload):
-    # Apply the green design to all non-payment message keyboards, including
+    # Apply the blue design to all non-payment message keyboards, including
     # pages produced by premium, game_checkout, stars_resale and ton_market.
     if method not in ('sendMessage','editMessageText','sendPhoto','editMessageCaption','editMessageReplyMarkup','sendSticker','sendAnimation','sendVideo','sendDocument') or not isinstance(payload,dict):
         return payload
     markup=payload.get('reply_markup')
     if not isinstance(markup,dict) or not isinstance(markup.get('inline_keyboard'),list): return payload
-    return {**payload,'reply_markup':{**markup,'inline_keyboard':green_keyboard(markup['inline_keyboard'])}}
+    return {**payload,'reply_markup':{**markup,'inline_keyboard':blue_keyboard(markup['inline_keyboard'])}}
 
 def plain_menu_payload(payload):
     return {**payload,'reply_markup':{**payload['reply_markup'],'inline_keyboard':[[{k:v for k,v in b.items() if k not in ('style','icon_custom_emoji_id')} for b in row] for row in payload['reply_markup']['inline_keyboard']]}}
@@ -2035,7 +2043,7 @@ def ui_selftest():
     from unittest.mock import patch
     original={'chat_id':42,'text':'test','reply_markup':{'inline_keyboard':[[{'text':'Go','callback_data':'go'},{'text':'Back','callback_data':'back','style':'primary'},{'text':'Delete','callback_data':'delete','style':'danger'}]]}}
     styled=menu_payload('sendMessage',original)
-    assert [item['style'] for item in styled['reply_markup']['inline_keyboard'][0]]==['success','success','danger']
+    assert [item['style'] for item in styled['reply_markup']['inline_keyboard'][0]]==['primary','primary','danger']
     assert 'style' not in original['reply_markup']['inline_keyboard'][0][0]
     assert menu_payload('sendInvoice',original) is original
     assert menu_payload('refundStarPayment',original) is original
@@ -2053,7 +2061,12 @@ def ui_selftest():
             return {'stickers':[{'type':'regular','file_id':'plain','is_animated':True},{'type':'regular','file_id':'premium','emoji':'👋','premium_animation':{'file_id':'effect'}}]}
         assert welcome_sticker_choice(fake_send)==('premium','premium')
     for text,markup in (main_menu(42),fragment_menu(),fragment_stars_page()):
-        assert text and all(button.get('style')=='success' for row in markup['inline_keyboard'] for button in row)
+        assert text and all(button.get('style')=='primary' for row in markup['inline_keyboard'] for button in row)
     callbacks={button.get('callback_data') for row in main_menu(42)[1]['inline_keyboard'] for button in row}
-    assert {'pubg_uc','fragment_stars','fragment','fragment_checkout','premium','gift','nft','orders'}<=callbacks
-    return 'PASS: green menu, all main sections, premium sticker selection, safe style fallback; no messages or payments sent'
+    assert {'pubg_uc','fragment_stars','fragment','fragment_checkout','premium','nft','orders','card_payment'}<=callbacks
+    home=main_menu(42)[1]['inline_keyboard']
+    assert all(len(row)==1 for row in home[:7])
+    _,card=card_payment_page(42)
+    assert any(button.get('url')=='https://t.me/PremiumBot' for row in card['inline_keyboard'] for button in row)
+    assert not any('hamyon-api.uz' in button.get('url','') for row in card['inline_keyboard'] for button in row)
+    return 'PASS: blue full-width marketplace menu, official Stars purchase route, admin-only Hamyon info, premium sticker selection, safe style fallback; no messages or payments sent'
