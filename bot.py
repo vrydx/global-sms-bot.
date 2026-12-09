@@ -17,8 +17,11 @@ import ton_market
 import stars_resale
 import game_checkout
 
+def green_keyboard(rows):
+    return [[{**button,'style':'danger' if button.get('style')=='danger' else 'success'} for button in row] for row in rows]
+
 def screen(text, rows=None):
-    return text, {'inline_keyboard': rows or [[{'text':'⬅️ Asosiy menyu','callback_data':'services'}]]}
+    return text, {'inline_keyboard': green_keyboard(rows or [[{'text':'⬅️ Asosiy menyu','callback_data':'services'}]])}
 
 MAIN_KEYS = [
     ['🛍 Fragment Market', '🏷 Username Market'],
@@ -234,9 +237,55 @@ _welcome_lock=threading.Lock()
 _welcome_last=OrderedDict()
 
 
+_sticker_lock=threading.Lock()
+_sticker_cache=None
+
+def welcome_sticker_choice(send):
+    # Use actual Telegram metadata, never fabricated premium IDs or purchases.
+    global _sticker_cache
+    with _sticker_lock:
+        if _sticker_cache and time.monotonic()-_sticker_cache[0]<3600:
+            return _sticker_cache[1]
+        configured=os.getenv('SHOP_WELCOME_STICKER_FILE_ID','').strip()
+        if configured:
+            return configured,'configured'
+        fallback=None
+        names=[os.getenv('SHOP_PREMIUM_STICKER_SET','').strip() or 'UtyaDuck','HotCherry']
+        for name in dict.fromkeys(names):
+            if not re.fullmatch(r'[A-Za-z0-9_]{1,64}',name): continue
+            try:
+                result=send('getStickerSet',{'name':name})
+                stickers=[item for item in result.get('stickers',[]) if isinstance(item,dict) and isinstance(item.get('file_id'),str) and item.get('file_id') and item.get('type')=='regular']
+                preferred=[item for item in stickers if isinstance(item.get('premium_animation'),dict) and item['premium_animation'].get('file_id')]
+                if preferred:
+                    selected=next((item for item in preferred if item.get('emoji') in ('👋','🎉','👍','✨')),preferred[0])
+                    choice=(selected['file_id'],'premium')
+                    _sticker_cache=(time.monotonic(),choice)
+                    return choice
+                if not fallback:
+                    animated=next((item for item in stickers if item.get('is_animated') or item.get('is_video')),None)
+                    if animated: fallback=(animated['file_id'],'animated')
+            except (TelegramError,ValueError,TypeError,AttributeError):
+                pass
+        if fallback:
+            _sticker_cache=(time.monotonic(),fallback)
+            return fallback
+        try:
+            gifts=send('getAvailableGifts',{}).get('gifts',[])
+            stickers=[g.get('sticker',{}) for g in gifts if isinstance(g,dict)]
+            stickers=[item for item in stickers if isinstance(item,dict) and isinstance(item.get('file_id'),str) and item.get('file_id')]
+            chosen=next((item for item in stickers if item.get('is_animated') or item.get('is_video')),None)
+            if chosen is None: chosen=next(iter(stickers),None)
+            if chosen:
+                choice=(chosen['file_id'],'animated-gift' if chosen.get('is_animated') or chosen.get('is_video') else 'gift')
+                _sticker_cache=(time.monotonic(),choice)
+                return choice
+        except (TelegramError,ValueError,TypeError,AttributeError):
+            pass
+        return '', 'unavailable'
+
 def welcome_sticker(chat_id,send):
-    # One greeting per chat per 10 minutes, using a configured sticker or real
-    # Telegram animated gift sticker. No gift is purchased or transferred.
+    # One greeting per chat per 10 minutes. Sending a sticker is not a gift purchase.
     with _welcome_lock:
         now=time.monotonic()
         if chat_id in _welcome_last and now-_welcome_last[chat_id]<600:
@@ -244,16 +293,7 @@ def welcome_sticker(chat_id,send):
         _welcome_last[chat_id]=now
         _welcome_last.move_to_end(chat_id)
         while len(_welcome_last)>2048: _welcome_last.popitem(last=False)
-    file_id=os.getenv('SHOP_WELCOME_STICKER_FILE_ID','').strip()
-    if not file_id:
-        try:
-            gifts=send('getAvailableGifts',{}).get('gifts',[])
-            stickers=[g.get('sticker',{}) for g in gifts if isinstance(g,dict)]
-            chosen=next((s for s in stickers if s.get('file_id') and (s.get('is_animated') or s.get('is_video'))),None)
-            if chosen is None: chosen=next((s for s in stickers if s.get('file_id')),None)
-            file_id=chosen.get('file_id','') if chosen else ''
-        except Exception:
-            file_id=''
+    file_id,_=welcome_sticker_choice(send)
     if file_id:
         try:
             send('sendSticker',{'chat_id':chat_id,'sticker':file_id,'disable_notification':True,
@@ -280,14 +320,7 @@ def send_menu(chat_id,user_id,send,owner=None,previous=None,greet=False):
             return
         except TelegramError:
             pass
-    try:
-        send('sendMessage',payload)
-    except TelegramError:
-        # Compatibility with clients/API versions that do not support styles.
-        for row in markup['inline_keyboard']:
-            for button in row:
-                button.pop('style',None)
-        send('sendMessage',payload)
+    send('sendMessage',payload)
 
 
 SMM_SECTIONS={
@@ -1570,7 +1603,31 @@ def view(name,chat_id,user_id,owner=None,identity=None):
 class TelegramError(Exception):
     pass
 
+def menu_payload(method,payload):
+    # Apply the green design to all non-payment message keyboards, including
+    # pages produced by premium, game_checkout, stars_resale and ton_market.
+    if method not in ('sendMessage','editMessageText','sendPhoto','editMessageCaption','editMessageReplyMarkup','sendSticker','sendAnimation','sendVideo','sendDocument') or not isinstance(payload,dict):
+        return payload
+    markup=payload.get('reply_markup')
+    if not isinstance(markup,dict) or not isinstance(markup.get('inline_keyboard'),list): return payload
+    return {**payload,'reply_markup':{**markup,'inline_keyboard':green_keyboard(markup['inline_keyboard'])}}
+
+def plain_menu_payload(payload):
+    return {**payload,'reply_markup':{**payload['reply_markup'],'inline_keyboard':[[{k:v for k,v in b.items() if k not in ('style','icon_custom_emoji_id')} for b in row] for row in payload['reply_markup']['inline_keyboard']]}}
+
 def request(token, method, payload=None):
+    styled=menu_payload(method,payload)
+    try:
+        return raw_request(token,method,styled)
+    except TelegramError as error:
+        # Only retry a definite bad-request response, never an ambiguous network
+        # outcome, invoice, gift purchase, transfer or refund.
+        if styled is not payload and str(error)==f'Telegram returned HTTP 400 for {method}':
+            plain=plain_menu_payload(styled)
+            if plain!=styled: return raw_request(token,method,plain)
+        raise
+
+def raw_request(token, method, payload=None):
     req=urllib.request.Request('https://api.telegram.org/bot'+token+'/'+method,data=json.dumps(payload or {}).encode(),headers={'Content-Type':'application/json'})
     try:
         with urllib.request.urlopen(req,timeout=25) as res: result=json.load(res)
@@ -1972,3 +2029,31 @@ def handle(update,send,owner=None):
     else:
         text,markup=view(selection,chat['id'],user_id,owner,msg.get('from'))
     send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
+
+
+def ui_selftest():
+    from unittest.mock import patch
+    original={'chat_id':42,'text':'test','reply_markup':{'inline_keyboard':[[{'text':'Go','callback_data':'go'},{'text':'Back','callback_data':'back','style':'primary'},{'text':'Delete','callback_data':'delete','style':'danger'}]]}}
+    styled=menu_payload('sendMessage',original)
+    assert [item['style'] for item in styled['reply_markup']['inline_keyboard'][0]]==['success','success','danger']
+    assert 'style' not in original['reply_markup']['inline_keyboard'][0][0]
+    assert menu_payload('sendInvoice',original) is original
+    assert menu_payload('refundStarPayment',original) is original
+    assert plain_menu_payload(styled)['reply_markup']['inline_keyboard'][0][1]=={'text':'Back','callback_data':'back'}
+    with patch(__name__+'.raw_request',side_effect=[TelegramError('Telegram returned HTTP 400 for sendMessage'),{'message_id':1}]) as raw:
+        assert request('test','sendMessage',original)=={'message_id':1} and raw.call_count==2
+    with patch(__name__+'.raw_request',side_effect=TelegramError('Connection or response error during sendMessage')) as raw:
+        try: request('test','sendMessage',original)
+        except TelegramError: pass
+        else: raise AssertionError('Ambiguous network error ignored')
+        assert raw.call_count==1
+    with patch.dict(os.environ,{'SHOP_WELCOME_STICKER_FILE_ID':'','SHOP_PREMIUM_STICKER_SET':'UtyaDuck'}),patch(__name__+'._sticker_cache',None):
+        def fake_send(method,payload):
+            assert method=='getStickerSet'
+            return {'stickers':[{'type':'regular','file_id':'plain','is_animated':True},{'type':'regular','file_id':'premium','emoji':'👋','premium_animation':{'file_id':'effect'}}]}
+        assert welcome_sticker_choice(fake_send)==('premium','premium')
+    for text,markup in (main_menu(42),fragment_menu(),fragment_stars_page()):
+        assert text and all(button.get('style')=='success' for row in markup['inline_keyboard'] for button in row)
+    callbacks={button.get('callback_data') for row in main_menu(42)[1]['inline_keyboard'] for button in row}
+    assert {'pubg_uc','fragment_stars','fragment','fragment_checkout','premium','gift','nft','orders'}<=callbacks
+    return 'PASS: green menu, all main sections, premium sticker selection, safe style fallback; no messages or payments sent'
