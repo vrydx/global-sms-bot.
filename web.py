@@ -14,6 +14,7 @@ import shop_selftest
 import ton_market
 import stars_resale
 import game_checkout
+import threading
 
 def hamyon_verify_once():
     """Operator-requested, short-lived unpaid diagnostic only; no delivery or card charge."""
@@ -140,7 +141,10 @@ def main():
             self.send_header('Content-Type',content_type)
             self.send_header('Content-Length',str(len(body)))
             self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.wfile.write(body)
+            except (BrokenPipeError,ConnectionResetError):
+                pass
         def log_message(self,fmt,*args):
             pass
         def do_GET(self):
@@ -283,7 +287,18 @@ def main():
                         if any(slug==prefix or slug.startswith(prefix+'-') for prefix in ('pubg','mobile-legends','mlbb','free-fire','garena-free-fire')):
                             print('Game catalog: '+slug+'; '+str(len(items))+' packages',flush=True)
                     print('Game catalog: Amazon excluded='+str(not any('amazon' in entry[1] for entry in games.values())),flush=True)
-                    print('Game checkout eligible packages: '+str(len(game_checkout.eligible(bot.yupay_get('/catalog',yupay_key)))),flush=True)
+                    eligible=game_checkout.eligible(bot.yupay_get('/catalog',yupay_key))
+                    print('Game checkout eligible packages: '+str(len(eligible)),flush=True)
+                    if eligible:
+                        costs=[bot.Decimal(item['expected_usd']) for item in eligible.values() if item['brand'].startswith('pubg-mobile')]
+                        if costs: print('PUBG eligible minimum wholesale USD: '+str(min(costs)),flush=True)
+                    # Safe authenticated order-status lookup: unique, never submitted ID. No charge.
+                    try:
+                        lookup_id='game:'+secrets.token_urlsafe(24)
+                        game_checkout.api('/orders/'+lookup_id)
+                        print('YuPay order-status probe: unexpected existing order; not submitted',flush=True)
+                    except Exception as error:
+                        print('YuPay order-status probe: '+('verified (not found for new ID)' if getattr(error,'code',None)==404 else 'unconfirmed HTTP '+str(getattr(error,'code','unknown'))),flush=True)
                 except Exception as error:
                     reason=str(error) if type(error) is ValueError and str(error) in ('YUPAY_TOO_LARGE','YUPAY_INVALID_JSON','YUPAY_INVALID_OBJECT','YUPAY_BRANDS_MISSING') else type(error).__name__
                     print('YuPay: verification failed ('+reason+'; HTTP '+str(getattr(error,'code','unknown'))+')',flush=True)
@@ -378,6 +393,8 @@ def main():
                 raise SystemExit('Webhook ownership not confirmed.')
             print('Webhook configured for @'+identity.get('username','bot'),flush=True)
             print('Webhook verification: exact shop URL confirmed; pending='+str(actual.get('pending_update_count','unknown')),flush=True)
+            threading.Thread(target=game_checkout.worker,args=(send,),daemon=True,name='game-reconciliation').start()
+            print('Game reconciliation worker started; purchases still require verified pilot and funded order',flush=True)
         else:
             print('Waiting for a new TELEGRAM_BOT_TOKEN in environment.',flush=True)
         server.serve_forever()
