@@ -230,6 +230,11 @@ def main():
             print(stars_resale.health(),flush=True)
             print(tgtools.health(),flush=True)
             try:
+                print('TGTools ledger probe: '+str(premium.bridge('tapi_probe').get('ok') is True),flush=True)
+            except Exception as error:
+                print('TGTools ledger probe unavailable: '+type(error).__name__,flush=True)
+            print(provider_checkout.tg_readiness(),flush=True)
+            try:
                 print('StarsAPI ledger probe: '+str(premium.bridge('sapi_probe').get('ok') is True),flush=True)
             except Exception as error:
                 print('StarsAPI ledger unavailable: '+type(error).__name__,flush=True)
