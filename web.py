@@ -192,6 +192,16 @@ def main():
                 print('Webhook prior pending updates: '+str(previous.get('pending_update_count','unknown')),flush=True)
             except Exception as error:
                 print('Webhook ownership check failed: '+type(error).__name__,flush=True)
+            # This shop does not provide music, inline search or inline media.
+            # Disable Telegram's inline mode and verify the resulting identity.
+            try:
+                if identity.get('supports_inline_queries') is True:
+                    if send('setMySettings',{'supports_inline_queries':False}) is not True:
+                        raise RuntimeError('Inline settings rejected')
+                inline=send('getMe',{}).get('supports_inline_queries')
+                print('Shop inline mode: '+('disabled' if inline is False or inline is None else 'still enabled'),flush=True)
+            except Exception as error:
+                print('Shop inline mode: could not disable ('+type(error).__name__+'); use BotFather',flush=True)
             bot.prepare_join_links(send,identity['id'])
             # Read-only diagnostics; do not create invoices or spend Stars at startup.
             print('Shop ledger: '+premium.store_health(),flush=True)
