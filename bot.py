@@ -1368,7 +1368,7 @@ def yupay_pubg_items(data):
     return [(sid,name,cost) for _,slug,items in yupay_catalog(data).values() if slug=='pubg-mobile' for sid,name,cost,kind,_ in items if kind=='fixed']
 
 
-def donat_page(brand_token=None,page=0,sid=None,telegram_only=False):
+def donat_page(brand_token=None,page=0,sid=None,telegram_only=False,uid=None):
     back=[[{'text':'⬅️ Asosiy menyu','callback_data':'services'}]]
     title=['🌟 TELEGRAM MAHSULOTLARI' if telegram_only else '🎮 GAME DONAT','━━━━━━━━━━━━━━━━']
     rows=[]
@@ -1379,6 +1379,7 @@ def donat_page(brand_token=None,page=0,sid=None,telegram_only=False):
         try:
             raw_catalog=yupay_get('/catalog',key)
             catalog=({token:entry for token,entry in yupay_catalog(raw_catalog).items() if entry[1].startswith('telegram')} if telegram_only else game_catalog(raw_catalog))
+            offers={} if telegram_only else game_checkout.eligible(raw_catalog)
             brand_prefix='tgbrand' if telegram_only else 'donatbrand'
             sku_prefix='tgsku' if telegram_only else 'ucsku'
             markup=premium.markup_percent()
@@ -1392,7 +1393,11 @@ def donat_page(brand_token=None,page=0,sid=None,telegram_only=False):
                     title.append('Mahsulot endi katalogda tasdiqlanmadi.')
                 else:
                     label,slug,token,(_,name,cost,kind,detail)=match
-                    title.extend([label+' — '+name,f'Ulgurji hisob: {cost} USD',f'Hisoblangan narx: {uzs_display(usd_sale_quote(cost,markup),fx)} / {fragment_price(cost)} ⭐'+(' dan' if kind!='fixed' else '')])
+                    candidate=offers.get(sid)
+                    quote=candidate['price'] if candidate else fragment_price(cost)
+                    title.extend([label+' — '+name,f'Ulgurji hisob: {cost} USD',f'Hisoblangan narx: {quote} ⭐'+(' dan' if kind!='fixed' else '')])
+                    if not candidate:
+                        title.append('So‘m bo‘yicha taxminiy narx: '+uzs_display(usd_sale_quote(cost,markup),fx))
                     if detail: title.append(detail)
                     contact=premium.support()
                     if contact:
@@ -1400,11 +1405,18 @@ def donat_page(brand_token=None,page=0,sid=None,telegram_only=False):
                         rows.append([{'text':'📋 Bepul xarid so‘rovi','url':'https://t.me/'+contact[1:]+'?text='+urllib.parse.quote(draft,safe='')}])
                     if not telegram_only:
                         rows.append([{'text':'🔍 Player ID tekshirish','callback_data':'gamecheck:'+token}])
-                        candidate=game_checkout.eligible(raw_catalog).get(sid)
                         if candidate:
-                            title.append('Avtomatik xarid uchun sinov narxi: '+str(candidate['price'])+' ⭐. Haqiqiy savdo faqat yoqilgan, tasdiqlangan hisob va zaxira bilan.')
-                            if os.getenv('GAME_SALES_ENABLED')=='1':
-                                rows.append([{'text':'🛒 Stars orqali xarid','callback_data':'gamebuy:'+sid}])
+                            if uid is None or not game_checkout.enabled(uid):
+                                title.append('Avtomatik savdo bu hisob uchun hali faol emas. Pul olinmaydi.')
+                            else:
+                                try:
+                                    funded=game_checkout.balance()>=game_checkout.reserve_cost(game_checkout.money(candidate['expected_usd']))
+                                except Exception:
+                                    funded=False
+                                if funded:
+                                    rows.append([{'text':'🛒 Stars orqali xarid','callback_data':'gamebuy:'+sid}])
+                                else:
+                                    title.append('Provayder zaxirasi yetarli emas yoki tasdiqlanmadi. Pul olinmaydi.')
                         rows.append([{'text':'🧪 Bepul donat demo','callback_data':'shopdemo:0'}])
                     rows.append([{'text':'⬅️ Paketlar','callback_data':brand_prefix+':'+token+':0'}])
             elif brand_token:
@@ -1417,8 +1429,9 @@ def donat_page(brand_token=None,page=0,sid=None,telegram_only=False):
                     title.append(f'{label} • {len(items)} paket')
                     if not telegram_only: rows.append([{'text':'🔍 Player ID tekshirish','callback_data':'gamecheck:'+brand_token}])
                     for item_id,name,cost,kind,detail in items[page*8:page*8+8]:
-                        quote=fragment_price(cost)
-                        display=uzs_display(usd_sale_quote(cost,markup),fx) if fx else str(quote)+' ⭐'
+                        candidate=offers.get(item_id)
+                        quote=candidate['price'] if candidate else fragment_price(cost)
+                        display=str(quote)+' ⭐' if candidate or not fx else uzs_display(usd_sale_quote(cost,markup),fx)
                         rows.append([{'text':f'{name[:30]} • {display}'+(' dan' if kind!='fixed' else ''),'callback_data':sku_prefix+':'+item_id}])
                     nav=[]
                     if page: nav.append({'text':'◀️','callback_data':f'{brand_prefix}:{brand_token}:{page-1}'})
@@ -1499,7 +1512,7 @@ def view(name,chat_id,user_id,owner=None,identity=None):
     tg_brand=re.fullmatch(r'tgbrand:([a-f0-9]{16}):(\d{1,5})',name)
     if tg_brand: return donat_page(brand_token=tg_brand[1],page=int(tg_brand[2]),telegram_only=True)
     uc_match=re.fullmatch(r'ucsku:([A-Fa-f0-9-]{36})',name)
-    if uc_match: return donat_page(sid=uc_match[1])
+    if uc_match: return donat_page(sid=uc_match[1],uid=user_id)
     tg_sku=re.fullmatch(r'tgsku:([A-Fa-f0-9-]{36})',name)
     if tg_sku: return donat_page(sid=tg_sku[1],telegram_only=True)
     if name=='trader': return trader_menu(user_id,owner)
