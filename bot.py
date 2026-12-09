@@ -212,7 +212,7 @@ del _finance_test,_finance_refunds
 
 def main_menu(user_id, owner=None):
     native_active=premium.enabled() and premium.pilot_allowed(user_id)
-    status=('Avval to‘lov • Telegram Stars' if premium.pay_first_allowed() else 'Telegram Stars • zaxira tekshiriladi') if native_active else 'Katalog va bepul so‘rovlar'
+    status=('Avval to‘lov • Telegram Stars' if premium.pay_first_allowed() else 'Telegram Stars • zaxira tekshiriladi') if native_active else 'Jonli katalog • zaxira tekshiriladi'
     rows=[
         [{'text':'✦  Fragment Market','callback_data':'fragment'}],
         [{'text':'🌟  Telegram Stars','callback_data':'fragment_stars'}],
@@ -222,12 +222,12 @@ def main_menu(user_id, owner=None):
         [{'text':'🏷  Username Market','callback_data':'fragment_names'}],
         [{'text':'📱  Collectible +888','callback_data':'fragment_numbers'}],
         [{'text':'💎 Jonli NFT Resale','callback_data':'resale:0'}],
-        [{'text':'💳  To‘lov va karta usullari','callback_data':'fragment_checkout'}],
+        [{'text':'💳  To‘lov usullari','callback_data':'fragment_checkout'}],
         [{'text':'👤 Profil','callback_data':'account'},{'text':'💳 Hamyon','callback_data':'customer_wallet'}],
         [{'text':'📋 Buyurtmalar','callback_data':'orders'},{'text':'🎮 Donat tarixi','callback_data':'gameorders'}],
         [{'text':'⭐ Stars/Premium buyurtmalari','callback_data':'providerorders'}],
         [{'text':'📣 SMM','callback_data':'smm'},{'text':'📚 Qo‘llanma','callback_data':'guide'}],
-        [{'text':'💳 Karta orqali Stars','callback_data':'card_payment'},{'text':'💳 To‘lov holati','callback_data':'payment_status'}],
+        [{'text':'💳 To‘lov holati','callback_data':'payment_status'}],
         [{'text':'☎️ Yordam','callback_data':'support'},{'text':'📢 Kanal','url':'https://t.me/davlatbei'}]]
     if role_for(user_id,owner)!='user':
         rows.append([{'text':'🛡 Admin panel','callback_data':'admin'},{'text':'💰 Depozitlar','callback_data':'provider_deposits'}])
@@ -530,8 +530,8 @@ def fragment_checkout_page(uid,send):
         game_ready=False
     text.append('🎮 Donat: '+('zaxira mavjud; aniq paket va ID xarid oldidan tekshiriladi.' if game_ready else 'provayder zaxirasi yetarli emas yoki tasdiqlanmadi; pul olinmaydi.'))
     rows.append([{'text':'🎮 Donat Market','callback_data':'pubg_uc'},{'text':'🌟 Stars','callback_data':'fragment_stars'}])
-    rows.insert(0,[{'text':'💳  Karta orqali Stars olish • rasmiy','callback_data':'card_payment'}])
-    rows.extend([[{'text':'⭐ Premium / bepul so‘rov','callback_data':'premium'},{'text':'🎁 Gift','callback_data':'gift'}],
+    rows.insert(0,[{'text':'🌟 Stars xaridi','callback_data':'fragment_stars'}])
+    rows.extend([[{'text':'⭐ Premium','callback_data':'premium'},{'text':'🎁 Gift','callback_data':'gift'}],
                  [{'text':'🏷 Username Market','callback_data':'fragment_names'},{'text':'💎 NFT','callback_data':'nft'}],
                  [{'text':'📋 Buyurtmalarim','callback_data':'orders'},{'text':'💳 To‘lov holati','callback_data':'payment_status'}],
                  [{'text':'⬅️ Fragment Market','callback_data':'fragment'}]])
@@ -555,7 +555,6 @@ def fragment_stars_page():
     text+='\nHozir mavjud bo‘lmagan paket uchun to‘lov olinmaydi.'
     rows=[[{'text':catalog_label(catalog,'stars',n),'callback_data':'fragselect:stars:'+str(n)}] for n in (50,100,250,500,1000,2500)]
     rows.extend([[{'text':'🔢 Boshqa miqdor','callback_data':'fragselect:stars:0'}],
-                 [{'text':'🌟 Rasmiy PremiumBot','url':'https://t.me/PremiumBot'},{'text':'YuPay Telegram','callback_data':'tgproducts:0'}],
                  [{'text':'💳 Hamyon va xaridlar','callback_data':'customer_wallet'}],fragment_back()])
     return screen(text,rows)
 
@@ -597,7 +596,7 @@ def customer_wallet_page(uid):
         lines.append('Buyurtmalar bazasi hozir tasdiqlanmadi.')
     lines.append('Raqamli mahsulotlar Telegram Stars orqali to‘lanadi. Bank kartasi, CVV yoki SMS kodini botga yubormang.')
     return screen('\n\n'.join(lines),[
-        [{'text':'💳 Mahsulot uchun to‘lov','callback_data':'fragment_checkout'},{'text':'💳 HUMO / UZCARD','callback_data':'card_payment'}],
+        [{'text':'💳 Mahsulot uchun to‘lov','callback_data':'fragment_checkout'}],
         [{'text':'🌟 Stars olish','callback_data':'fragment_stars'},{'text':'📋 Buyurtmalar','callback_data':'orders'}],
         [{'text':'💎 Tonkeeper','callback_data':'tonwallet'},{'text':'🪙 Tokenlar','callback_data':'tontokens'}],
         [{'text':'🔗 Telegram Business','callback_data':'customer_business'}],
@@ -839,14 +838,12 @@ def fragment_quote_page(product, amount, recipient, uid=None):
         except Exception:
             pass
     entry=provider_checkout.tg_catalog().get((product,amount))
-    if entry:
-        quote_text=title+'\nNarx: '+str(entry['price'])+' ⭐ (XTR)\n\nHozir avtomatik xarid uchun zaxira yoki ruxsat mavjud emas. Pul olinmaydi.'
-        # Premium may use the independently funded StarsAPI route below.
-        if product=='stars':
-            return screen(quote_text,[[{'text':'🔄 Yangilash','callback_data':'fragselect:stars:'+str(amount)}],[{'text':'⭐ Rasmiy Stars olish','url':'https://t.me/PremiumBot'}],fragment_back()])
+    quote_text=title+'\nNarx: '+str(entry['price'])+' ⭐ (XTR)\n\nHozir sotuvda mavjud emas; zaxira yoki xarid ruxsati tasdiqlanmadi, pul olinmaydi.' if entry else title+'\nJonli narx yoki mavjudlik tasdiqlanmadi; pul olinmaydi.'
+    retry_rows=[[{'text':'🔄 Yangilash','callback_data':'fragselect:'+product+':'+str(amount)}],fragment_back()]
+    # An independent funded StarsAPI offer is allowed even if TGTools has a display quote.
     key=fragment_key()
-    if not key:
-        return screen(quote_text if entry else title+'\nAPI kaliti ulanmagan. Joriy narx tasdiqlanmadi; pul olinmaydi.',[fragment_back()])
+    if not key or uid is None or not provider_checkout.enabled('sapi',uid):
+        return screen(quote_text,retry_rows)
     try:
         person=fragment_api('/searchUser?username='+urllib.parse.quote(username,safe=''),None,key)
         actual=person.get('username')
@@ -870,7 +867,6 @@ def fragment_quote_page(product, amount, recipient, uid=None):
         if product=='premium':
             rows.append([{'text':'⭐ Telegram Premium to‘lovi (o‘zimga)','callback_data':'fragment_checkout'}])
         else:
-            rows.append([{'text':'🌟 Rasmiy Stars olish','url':'https://t.me/PremiumBot'}])
             rows.append([{'text':'⬅️ Stars paketlari','callback_data':'fragment_stars'}])
         offer=None
         try:
@@ -887,7 +883,7 @@ def fragment_quote_page(product, amount, recipient, uid=None):
                       f'Ustama: {markup}%\nTaxminiy hisob: {uzs} / {quote:,} ⭐\n'
                       '\nHaqiqiy savdo uchun zaxira yoki ruxsat tasdiqlanmadi. To‘lov olinmaydi.',rows+[fragment_back()])
     except Exception:
-        return screen(quote_text if entry else title+'\nProvayder narxi yoki username tasdiqlanmadi. To‘lov olinmaydi.',[fragment_back()])
+        return screen(quote_text,retry_rows)
 
 
 def fragment_prompt(chat_id,uid,product,amount,send):
@@ -895,7 +891,7 @@ def fragment_prompt(chat_id,uid,product,amount,send):
         return
     prompt=('Miqdor va username yozing: 100 @username' if amount==0 else
             f'{"Premium "+str(amount)+" oy" if product=="premium" else str(amount)+" Stars"} — qabul qiluvchi @username’ini yozing.')
-    prompt+='\nOchiq username provayder orqali tekshirilishi mumkin. Bu bepul narx so‘rovi; pul olinmaydi.'
+    prompt+='\nXarid uchun qabul qiluvchi va mavjudlik tekshiriladi. Tasdiqlanmaguncha pul olinmaydi.'
     message=send('sendMessage',{'chat_id':chat_id,'text':prompt,'reply_markup':{'force_reply':True,'selective':True,'input_field_placeholder':'@username'}})
     mid=message.get('message_id') if isinstance(message,dict) else None
     if type(mid) is int:
@@ -1260,10 +1256,6 @@ def donat_page(brand_token=None,page=0,sid=None,telegram_only=False,uid=None):
                     if not candidate:
                         title.append('So‘m bo‘yicha taxminiy narx: '+uzs_display(usd_sale_quote(cost,markup),fx))
                     if detail: title.append(detail)
-                    contact=premium.support()
-                    if contact:
-                        draft=f'Assalomu alaykum. {label} — {name} uchun bepul donat so‘rovi. Yakuniy narx va yetkazish imkoniyatini tasdiqlang.'
-                        rows.append([{'text':'📋 Bepul xarid so‘rovi','url':'https://t.me/'+contact[1:]+'?text='+urllib.parse.quote(draft,safe='')}])
                     if not telegram_only:
                         rows.append([{'text':'🔍 Player ID tekshirish','callback_data':'gamecheck:'+token}])
                         if candidate:
@@ -1275,7 +1267,7 @@ def donat_page(brand_token=None,page=0,sid=None,telegram_only=False,uid=None):
                                 except Exception:
                                     funded=False
                                 if funded:
-                                    rows.append([{'text':'🛒 Stars orqali xarid','callback_data':'gamebuy:'+sid}])
+                                    rows.insert(0,[{'text':'🛒 Sotib olish • '+str(quote)+' ⭐','callback_data':'gamebuy:'+sid}])
                                 else:
                                     title.append('Provayder zaxirasi yetarli emas yoki tasdiqlanmadi. Pul olinmaydi.')
                         else:
@@ -1293,7 +1285,7 @@ def donat_page(brand_token=None,page=0,sid=None,telegram_only=False,uid=None):
                     for item_id,name,cost,kind,detail in items[page*8:page*8+8]:
                         candidate=offers.get(item_id)
                         quote=candidate['price'] if candidate else fragment_price(cost)
-                        display=str(quote)+' ⭐' if candidate or not fx else uzs_display(usd_sale_quote(cost,markup),fx)
+                        display=str(quote)+' ⭐'
                         rows.append([{'text':f'{name[:30]} • {display}'+(' dan' if kind!='fixed' else ''),'callback_data':sku_prefix+':'+item_id}])
                     nav=[]
                     if page: nav.append({'text':'◀️','callback_data':f'{brand_prefix}:{brand_token}:{page-1}'})
@@ -1362,24 +1354,24 @@ def view(name,chat_id,user_id,owner=None,identity=None):
     if name=='tgt_prices': return tgtools.page() if role_for(user_id,owner)!='user' else fragment_stars_page()
     if name=='tgt_nft': return tgtools.nft_page() if role_for(user_id,owner)!='user' else nft_page()
     if name=='tgt_wallet': return tgtools.wallet_page(user_id,owner)
-    if name=='card_payment': return card_payment_page(user_id,owner)
+    if name=='card_payment': return card_payment_page(user_id,owner) if role_for(user_id,owner)!='user' else fragment_stars_page()
     if name=='provider_deposits': return provider_deposits_page(user_id,owner)
     if name=='customer_wallet': return customer_wallet_page(user_id)
     if name=='tonwallet': return ton_market.wallet_page()
     if name=='tontokens': return ton_market.tokens_page()
     if name=='pubg_uc' or name.startswith('ucpack:'): return donat_page(uid=user_id)
     tg_match=re.fullmatch(r'tgproducts:(\d{1,5})',name)
-    if tg_match: return donat_page(page=int(tg_match[1]),telegram_only=True)
+    if tg_match: return fragment_stars_page()
     donat_match=re.fullmatch(r'donat:(\d{1,5})',name)
     if donat_match: return donat_page(page=int(donat_match[1]),uid=user_id)
     brand_match=re.fullmatch(r'donatbrand:([a-f0-9]{16}):(\d{1,5})',name)
     if brand_match: return donat_page(brand_token=brand_match[1],page=int(brand_match[2]),uid=user_id)
     tg_brand=re.fullmatch(r'tgbrand:([a-f0-9]{16}):(\d{1,5})',name)
-    if tg_brand: return donat_page(brand_token=tg_brand[1],page=int(tg_brand[2]),telegram_only=True)
+    if tg_brand: return fragment_stars_page()
     uc_match=re.fullmatch(r'ucsku:([A-Fa-f0-9-]{36})',name)
     if uc_match: return donat_page(sid=uc_match[1],uid=user_id)
     tg_sku=re.fullmatch(r'tgsku:([A-Fa-f0-9-]{36})',name)
-    if tg_sku: return donat_page(sid=tg_sku[1],telegram_only=True)
+    if tg_sku: return fragment_stars_page()
     # Old message buttons remain harmless after provider retirement.
     if name in ('trader','trader_market','portals_quotes'): return nft_page()
     if name in ('trader_wallet','trader_inventory'): return tgtools.wallet_page(user_id,owner)
@@ -1900,7 +1892,9 @@ def _ui_selftest():
     assert fragment_stars_page()[1]['inline_keyboard'][0][0]['text']=='50 Stars • 89 ⭐'
     assert fragment_premium_page()[1]['inline_keyboard'][0][0]['text']=='3 oy Premium • 1200 ⭐'
     callbacks={button.get('callback_data') for row in main_menu(42)[1]['inline_keyboard'] for button in row}
-    assert {'pubg_uc','fragment_stars','fragment','fragment_checkout','premium','nft','orders','card_payment'}<=callbacks
+    assert {'pubg_uc','fragment_stars','fragment','fragment_checkout','premium','nft','orders','payment_status'}<=callbacks
+    assert 'card_payment' not in callbacks
+    assert not any(b.get('url') or b.get('callback_data','').startswith('tgproducts:') for row in fragment_stars_page()[1]['inline_keyboard'] for b in row)
     home=main_menu(42)[1]['inline_keyboard']
     assert all(len(row)==1 for row in home[:7])
     _,card=card_payment_page(42)
@@ -1925,6 +1919,10 @@ def _ui_selftest():
     with patch(__name__+'.membership',return_value=['@davlatbei']),patch(__name__+'.request_link',side_effect=TelegramError('Invite permission missing')),patch(__name__+'.show_subscription') as shown:
         assert subscription_gate(43,43,Mock()) is False
         assert shown.call_args.args[2]['reply_markup']['inline_keyboard'][0][0]['url']=='https://t.me/davlatbei'
+    with patch.object(provider_checkout,'tg_offer',return_value=None),patch.object(provider_checkout,'enabled',return_value=False):
+        title,markup=fragment_quote_page('stars',50,'@example_user',42)
+        assert '89 ⭐' in title and 'pul olinmaydi' in title
+        assert not any(b.get('url') or b.get('callback_data','').startswith('providerpay:') for row in markup['inline_keyboard'] for b in row)
     with patch.object(provider_checkout,'tg_offer',return_value={'text':'Test','callback_data':'providerpay:tapi:'+'a'*32}):
         assert fragment_quote_page('stars',50,'@example_user',42)[1]['inline_keyboard'][0][0]['callback_data'].startswith('providerpay:tapi:')
     with patch(__name__+'.membership',return_value=[]),patch.object(provider_checkout,'precheckout') as pre:
