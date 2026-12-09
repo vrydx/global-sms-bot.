@@ -452,6 +452,26 @@ class _PortalsNoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+_PORTALS_ERROR_CODES={
+    'PARTNER_INVALID_KEY':'API kaliti yaroqsiz yoki yangilangan.',
+    'PARTNER_KEY_DISABLED':'API kaliti o‘chirilgan.',
+    'PARTNER_USER_BANNED':'Provayder hisobga kirishni cheklagan.',
+    'PARTNER_SUBSCRIPTION_REQUIRED':'Partner API tarifini tanlang.',
+    'PARTNER_SUBSCRIPTION_EXPIRED':'Partner API tarifi tugagan.',
+    'PARTNER_READ_ONLY':'Yozish ruxsati o‘chiq yoki 24 soatlik muddat tugamagan.',
+    'PARTNER_FREE_PLAN_CONDITIONS':'Bepul API tarifi shartlari bajarilmagan.',
+}
+class PortalsAccessError(RuntimeError):
+    def __init__(self,status,code):
+        self.code=status
+        self.provider_code=code
+        super().__init__('Portals HTTP '+str(status)+'; '+code)
+
+def portals_error_detail(error):
+    if isinstance(error,PortalsAccessError):
+        return _PORTALS_ERROR_CODES.get(error.provider_code,'Portals API so‘rovi vaqtincha rad etildi.')
+    return 'Portals bilan ulanish tasdiqlanmadi.'
+
 def _portals_get(path, key):
     global _portals_last_request
     remaining = 1.1 - (time.monotonic() - _portals_last_request)
@@ -461,8 +481,23 @@ def _portals_get(path, key):
     request = urllib.request.Request(_PORTALS_ROOT + path, headers={
         'Authorization': 'partners ' + key, 'Accept': 'application/json',
         'User-Agent': 'DigitalCollectiblesQuote/1.0'}, method='GET')
-    with urllib.request.build_opener(_PortalsNoRedirect()).open(request, timeout=5) as response:
-        raw = response.read(2000001)
+    try:
+        with urllib.request.build_opener(_PortalsNoRedirect()).open(request, timeout=5) as response:
+            raw = response.read(2000001)
+    except urllib.error.HTTPError as error:
+        status=error.code
+        code='unknown'
+        try:
+            body=error.read(8193)
+            data=json.loads(body) if len(body)<=8192 else None
+            reason=data.get('code') if isinstance(data,dict) else None
+            if isinstance(reason,str) and reason in _PORTALS_ERROR_CODES:
+                code=reason
+        except (ValueError,TypeError,OSError):
+            pass
+        finally:
+            error.close()
+        raise PortalsAccessError(status,code) from None
     if len(raw) > 2000000:
         raise ValueError('Portals response too large')
     result = json.loads(raw)
@@ -1158,8 +1193,8 @@ def trader_market():
         if not items: lines.append('Mos listing topilmadi.')
         lines.append('Birinchi 8 ta mos listing, 60 soniyagacha kesh. Narx o‘zgarishi mumkin. Xarid qilinmaydi.')
         return screen('\n\n'.join(lines),rows)
-    except Exception:
-        return screen('Portals bozorini o‘qib bo‘lmadi. Keyinroq qayta urinib ko‘ring.',rows)
+    except Exception as error:
+        return screen('Portals bozorini o‘qib bo‘lmadi. '+portals_error_detail(error)+' Pul olinmaydi.',rows)
 
 
 def trader_private(name,uid,owner):
@@ -1529,8 +1564,8 @@ def provider_deposits_page(uid,owner):
         data=_portals_private_read('/users/wallets/',os.getenv('NFT_PROVIDER_API_KEY','').strip())
         balance=nft_decimal(data.get('balance'),Decimal(0),Decimal('100000000000'))
         lines.append(f'💎 Portals: {balance} GRAM')
-    except Exception:
-        lines.append('💎 Portals: balans tasdiqlanmadi.')
+    except Exception as error:
+        lines.append('💎 Portals: '+portals_error_detail(error))
     try:
         data=fragment_api('/wallet/balance',None,fragment_key())
         ton=nft_decimal(data.get('balance_ton'),Decimal(0),Decimal('100000000000'))
@@ -2068,4 +2103,12 @@ def ui_selftest():
         text,markup=donat_page(uid=42)
         assert 'demo' not in text.lower()
         assert not any('shopdemo:' in button.get('callback_data','') for row in markup['inline_keyboard'] for button in row)
-    return 'PASS: blue marketplace, official Stars route, admin-only Hamyon info, premium sticker, live-only catalog, safe style fallback; no messages or payments sent'
+    from io import BytesIO
+    err=urllib.error.HTTPError('https://portal-market.com/partners/market/config',403,'test',{},BytesIO(b'{"code":"PARTNER_FREE_PLAN_CONDITIONS"}'))
+    with patch('urllib.request.build_opener') as opener,patch(__name__+'._portals_last_request',0):
+        opener.return_value.open.side_effect=err
+        try: _portals_get('/market/config','test-only')
+        except PortalsAccessError as exc:
+            assert exc.code==403 and exc.provider_code=='PARTNER_FREE_PLAN_CONDITIONS'
+        else: raise AssertionError('Portals access failure was ignored')
+    return 'PASS: blue marketplace, official Stars route, admin-only Hamyon info, premium sticker, live-only catalog, Portals access error classification, safe style fallback; no messages or payments sent'
