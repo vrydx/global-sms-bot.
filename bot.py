@@ -31,11 +31,11 @@ MAIN_KEYS = [
     ['💳 Hisob to‘ldirish'],
     ['⭐ Premium'],
     ['🎁 Gift', '💎 NFT'],
-    ['💎 TGTools NFT'],
+    ['💎 NFT Market'],
     ['📣 SMM xizmatlari', '📢 Kanalimiz'],
     ['📚 Qo‘llanma', '☎️ Murojaat'],
 ]
-KEY_VIEWS = dict(zip(sum(MAIN_KEYS, []), ['fragment','fragment_names','orders','account','billing','premium','gift','nft','tgt_nft','smm','channel','guide','support']))
+KEY_VIEWS = dict(zip(sum(MAIN_KEYS, []), ['fragment','fragment_names','orders','account','billing','premium','gift','nft','nft','smm','channel','guide','support']))
 
 def role_for(user_id, owner=None):
     """Explicit numeric allowlist; no username-based or self-granted roles."""
@@ -70,6 +70,7 @@ def profile_page(user_id, owner=None, admin_only=False, identity=None):
         rows.insert(0,[{'text':'💰 Bot balansi va foyda','callback_data':'admin_finance'}])
         rows.insert(1,[{'text':'💳 Savdo holati','callback_data':'admin_health'}])
         rows.insert(2,[{'text':'💰 TGTools balansi','callback_data':'tgt_wallet'}])
+        rows.append([{'text':'🔧 TGTools API narxlari','callback_data':'tgt_prices'},{'text':'🔧 TGTools katalogi','callback_data':'tgt_nft'}])
         rows.insert(3,[{'text':'💳 StarsAPI kassa balansi','callback_data':'fragment_wallet'}])
         rows.insert(4,[{'text':'💰 Provayder depozitlari','callback_data':'provider_deposits'}])
         rows.append([{'text':'🔗 Business (ixtiyoriy)','callback_data':'business_status'}])
@@ -220,7 +221,7 @@ def main_menu(user_id, owner=None):
         [{'text':'💎  Gift & NFT Market','callback_data':'nft'}],
         [{'text':'🏷  Username Market','callback_data':'fragment_names'}],
         [{'text':'📱  Collectible +888','callback_data':'fragment_numbers'}],
-        [{'text':'💎 TGTools NFT','callback_data':'tgt_nft'}],
+        [{'text':'💎 Jonli NFT Resale','callback_data':'resale:0'}],
         [{'text':'💳  To‘lov va karta usullari','callback_data':'fragment_checkout'}],
         [{'text':'👤 Profil','callback_data':'account'},{'text':'💳 Hamyon','callback_data':'customer_wallet'}],
         [{'text':'📋 Buyurtmalar','callback_data':'orders'},{'text':'🎮 Donat tarixi','callback_data':'gameorders'}],
@@ -451,11 +452,10 @@ def fragment_back():
 
 def fragment_menu():
     provider_status='narx so‘rovi mavjud' if fragment_key() else 'API kaliti ulanmagan'
-    nft_status='API kaliti sozlangan' if tgtools.configured() else 'API kaliti ulanmagan'
     title=('✦ FRAGMENT MARKET\n━━━━━━━━━━━━━━━━━━━━\n\n'
            'TELEGRAM DIGITAL ASSETS\n'
            'Stars • Premium • Collectibles • Username\n\n'
-           'StarsAPI: '+provider_status+'\nTGTools: '+nft_status+'\n\n'
+           'StarsAPI: '+provider_status+'\nNFT: Telegram Resale katalogi\n\n'
            'Jonli narx va mavjudlik paket tanlanganda tekshiriladi. '
            'Telegram Premium va Gift uchun XTR to‘lov bo‘limi mavjud. '
            'Tashqi provayder yetkazishi tasdiqlanmaguncha pul olinmaydi.')
@@ -467,9 +467,9 @@ def fragment_menu():
         [{'text':'💎  NFT Market','callback_data':'nft'}],
         [{'text':'🏷  Username Market','callback_data':'fragment_names'}],
         [{'text':'📱  +888 raqamlar','callback_data':'fragment_numbers'}],
-        [{'text':'💎 TGTools NFT katalogi','callback_data':'tgt_nft'},{'text':'📋 NFT Rent','callback_data':'tonrent'}],
+        [{'text':'💎 Jonli NFT Resale','callback_data':'resale:0'},{'text':'📋 NFT Rent','callback_data':'tonrent'}],
         [{'text':'🎮  Game Donat','callback_data':'pubg_uc'}],
-        [{'text':'TGTools • Stars / Premium / NFT','callback_data':'tgt_prices'}],
+
         [{'text':'💳  To‘lov va Stars','callback_data':'fragment_checkout'}],
         [{'text':'📋 Buyurtmalar','callback_data':'orders'},{'text':'👤 Profil','callback_data':'account'}],
         [{'text':'📣 Boshqa xizmatlar','callback_data':'fragment_other'}],
@@ -917,7 +917,7 @@ def nft_page():
          [{'text':'⭐ Resale — Starsdagi NFTlar','callback_data':'resale:0'}],
          [{'text':'💎 NFTga yangilanadigan Giftlar','callback_data':'gpage:1:0'}],
          [{'text':'💎 Sotuvdagi TON NFTlar','callback_data':'tonmarket'},{'text':'📋 NFT Rent','callback_data':'tonrent'}],
-         [{'text':'💎 TGTools NFT kolleksiyalari','callback_data':'tgt_nft'}],
+
          [{'text':'💳 To‘lov holati','callback_data':'payment_status'}],
          [{'text':'⬅️ Asosiy menyu','callback_data':'services'}]])
 
@@ -1326,8 +1326,8 @@ def provider_deposits_page(uid,owner):
 
 
 def view(name,chat_id,user_id,owner=None,identity=None):
-    if name=='tgt_prices': return tgtools.page()
-    if name=='tgt_nft': return tgtools.nft_page()
+    if name=='tgt_prices': return tgtools.page() if role_for(user_id,owner)!='user' else fragment_stars_page()
+    if name=='tgt_nft': return tgtools.nft_page() if role_for(user_id,owner)!='user' else nft_page()
     if name=='tgt_wallet': return tgtools.wallet_page(user_id,owner)
     if name=='card_payment': return card_payment_page(user_id,owner)
     if name=='provider_deposits': return provider_deposits_page(user_id,owner)
@@ -1348,7 +1348,7 @@ def view(name,chat_id,user_id,owner=None,identity=None):
     tg_sku=re.fullmatch(r'tgsku:([A-Fa-f0-9-]{36})',name)
     if tg_sku: return donat_page(sid=tg_sku[1],telegram_only=True)
     # Old message buttons remain harmless after provider retirement.
-    if name in ('trader','trader_market','portals_quotes'): return tgtools.nft_page()
+    if name in ('trader','trader_market','portals_quotes'): return nft_page()
     if name in ('trader_wallet','trader_inventory'): return tgtools.wallet_page(user_id,owner)
     if name=='earn': return main_menu(user_id,owner)
     if name=='fragment': return fragment_menu()
@@ -1537,9 +1537,12 @@ def subscription_gate(chat_id,user_id,send,callback_message=None,owner=None):
             url=request_link(channel,send)
             rows.append([{'text':'📨 Zayavka yuborish — '+channel,'url':url}])
         except TelegramError:
-            unavailable=True
+            if re.fullmatch(r'@[A-Za-z0-9_]{5,32}',channel):
+                rows.append([{'text':'📢 Kanalni ochish — '+channel,'url':'https://t.me/'+channel[1:]}])
+            else:
+                unavailable=True
     rows.append([{'text':'✅ Obunani tekshirish','callback_data':'check_subscription'}])
-    text='🔒 Majburiy obuna\n\nKanalga zayavka yuboring. Admin tasdiqlagandan keyin tekshirish tugmasini bosing. Tasdiqlanmaguncha bot ochilmaydi.'
+    text='🔒 Majburiy obuna\n\nKanalga a’zo bo‘ling yoki zayavka yuboring. A’zolik tasdiqlangach tekshirish tugmasini bosing. Tasdiqlanmaguncha bot ochilmaydi.'
     if unavailable:
         text+='\n\nKanalga zayavka havolasi hozir mavjud emas. Admin @dt_571 ga murojaat qiling.'
     show_subscription(send,callback_message,{'chat_id':chat_id,'text':text,'reply_markup':{'inline_keyboard':rows}})
@@ -1817,7 +1820,7 @@ def handle(update,send,owner=None):
         else:
             send('sendMessage',{'chat_id':chat['id'],'text':premium.TERMS})
         return
-    screens={'/deposit':'provider_deposits','/wallet':'customer_wallet','/donat':'pubg_uc','/uc':'pubg_uc','/numbers':'fragment_numbers','/usernames':'fragment_names','/trader':'tgt_nft','/fragment':'fragment','/admin':'admin','/profile':'account','/orders':'orders','/account':'account','/help':'guide','/support':'support','/premium':'premium','/gift':'gift','/nft':'nft','/smm':'smm','/channel':'channel'}
+    screens={'/deposit':'provider_deposits','/wallet':'customer_wallet','/donat':'pubg_uc','/uc':'pubg_uc','/numbers':'fragment_numbers','/usernames':'fragment_names','/trader':'nft','/fragment':'fragment','/admin':'admin','/profile':'account','/orders':'orders','/account':'account','/help':'guide','/support':'support','/premium':'premium','/gift':'gift','/nft':'nft','/smm':'smm','/channel':'channel'}
     selection='admin' if msg['text'].strip()=='🛡 Admin profil' else ('account' if msg['text'].strip()=='👤 Mening hisobim' else KEY_VIEWS.get(msg['text'].strip(),screens.get(command,'services')))
     if selection=='services':
         send_menu(chat['id'],user_id,send,owner,greet=command=='/start')
@@ -1867,6 +1870,17 @@ def ui_selftest():
         assert not any('shopdemo:' in button.get('callback_data','') for row in markup['inline_keyboard'] for button in row)
     for _,menu in (main_menu(42),fragment_menu(),nft_page(),profile_page(42,42,True)):
         assert all(button.get('callback_data') not in ('earn','trader','trader_market','trader_wallet','trader_inventory','portals_quotes') and 'portals' not in button.get('url','').lower() for row in menu['inline_keyboard'] for button in row)
-    with patch.object(tgtools,'nft_page',return_value=('TGTools',{})):
-        assert view('portals_quotes',42,42)==('TGTools',{})
-    return 'PASS: blue marketplace, official Stars route, admin-only Hamyon info, premium sticker, live-only catalog, retired provider and Earn menu removal, safe style fallback; no messages or payments sent'
+    with patch.dict(os.environ,{'SHOP_ADMIN_IDS':'42'}),patch.object(tgtools,'nft_page',return_value=('TGTools',{})),patch.object(tgtools,'page',return_value=('TGTools prices',{})):
+        assert view('tgt_nft',42,42)==('TGTools',{})
+        assert view('tgt_nft',43,43)==nft_page()
+        assert view('portals_quotes',43,43)==nft_page()
+        assert view('tgt_prices',43,43)==fragment_stars_page()
+        assert view('tgt_prices',42,42)==('TGTools prices',{})
+    for _,menu in (main_menu(43),fragment_menu(),nft_page()):
+        assert all(button.get('callback_data') not in ('tgt_nft','tgt_prices','tgt_wallet') for row in menu['inline_keyboard'] for button in row)
+        assert any(button.get('callback_data')=='resale:0' for row in menu['inline_keyboard'] for button in row)
+    from unittest.mock import Mock
+    with patch(__name__+'.membership',return_value=['@davlatbei']),patch(__name__+'.request_link',side_effect=TelegramError('Invite permission missing')),patch(__name__+'.show_subscription') as shown:
+        assert subscription_gate(43,43,Mock()) is False
+        assert shown.call_args.args[2]['reply_markup']['inline_keyboard'][0][0]['url']=='https://t.me/davlatbei'
+    return 'PASS: blue marketplace, official Stars route, admin-only Hamyon info, premium sticker, live-only catalog, retired provider and Earn menu removal, working NFT catalog fallback, subscription link fallback, safe style fallback; no messages or payments sent'
