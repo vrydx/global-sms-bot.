@@ -650,7 +650,7 @@ def fragment_checkout_page(uid,send):
                     rows.append([{'text':f'⭐ {months} oy • {price:,} Stars','callback_data':f'premium_plan:{months}'}])
             rows.append([{'text':'🎁 Gift katalogi','callback_data':'gpage:0:0'}])
             if premium.pay_first_allowed():
-                text.append('Cheklangan sinov rejimi. To‘lovdan so‘ng mavjud Stars qayta tekshiriladi. Yuborish natijasi noma’lum bo‘lsa qo‘lda tekshiruv talab qilinadi.')
+                text.append('Avval to‘lov rejimi. Telegram to‘lovidan so‘ng haqiqiy Stars zaxirasi tekshiriladi. Yetkazish imkonsiz bo‘lsa qaytarish, natija noma’lum bo‘lsa administrator tekshiruvi amalga oshiriladi.')
             elif not any(balance>=cost for cost in premium.COSTS.values()):
                 text.append('Premium zaxirasi yetarli emas. Gift uchun mavjudlik to‘lovdan avval tekshiriladi.')
         else:
@@ -659,6 +659,11 @@ def fragment_checkout_page(uid,send):
         text.append('Haqiqiy to‘lov ushbu akkaunt uchun faol emas. Bepul buyurtma so‘rovini yuborish mumkin.')
     text.append('Donat: Player ID, narx va YuPay depoziti tasdiqlansa, avval XTR to‘lovi, keyin yetkazish. Mijozning Stars to‘lovi YuPay USD yoki StarsAPI TON hamyonini darhol to‘ldirmaydi.')
     text.append('Fragment orqali boshqa @username uchun Premium, Stars, kolleksion username va Portals NFT avtomatik yetkazilishi ulanmagan. Bu mahsulotlar uchun bot to‘lov olmaydi.')
+    try:
+        game_ready=game_checkout.enabled(uid) and game_checkout.balance()>0
+    except Exception:
+        game_ready=False
+    text.append('🎮 Donat: '+('zaxira mavjud; aniq paket va ID xarid oldidan tekshiriladi.' if game_ready else 'provayder zaxirasi yetarli emas yoki tasdiqlanmadi; pul olinmaydi.'))
     rows.append([{'text':'🎮 Donat Market','callback_data':'pubg_uc'},{'text':'🌟 Stars','callback_data':'fragment_stars'}])
     rows.insert(0,[{'text':'💳  Karta orqali Stars olish • rasmiy','callback_data':'card_payment'}])
     rows.extend([[{'text':'⭐ Premium / bepul so‘rov','callback_data':'premium'},{'text':'🎁 Gift','callback_data':'gift'}],
@@ -1343,7 +1348,7 @@ def yupay_player_check(slug,player_id,server_id=None):
     payload={'brand':slug,'player_id':player_id}
     if server_id is not None: payload['server_id']=server_id
     req=urllib.request.Request(_YUPAY_ROOT+'/validate/player',data=json.dumps(payload).encode(),
-        headers={'Authorization':'Bearer '+key,'Accept':'application/json','Content-Type':'application/json'},
+        headers={'Authorization':'Bearer '+key,'Accept':'application/json','Content-Type':'application/json','User-Agent':'DigitalMarketReadOnly/1.0'},
         method='POST')
     with urllib.request.build_opener(_PortalsNoRedirect()).open(req,timeout=8) as response:
         raw=response.read(65537)
@@ -1462,7 +1467,8 @@ def donat_page(brand_token=None,page=0,sid=None,telegram_only=False,uid=None):
                                     rows.append([{'text':'🛒 Stars orqali xarid','callback_data':'gamebuy:'+sid}])
                                 else:
                                     title.append('Provayder zaxirasi yetarli emas yoki tasdiqlanmadi. Pul olinmaydi.')
-                        rows.append([{'text':'🧪 Bepul donat demo','callback_data':'shopdemo:0'}])
+                        else:
+                            title.append('Bu paket uchun avtomatik yetkazish mavjud emas. Pul olinmaydi.')
                     rows.append([{'text':'⬅️ Paketlar','callback_data':brand_prefix+':'+token+':0'}])
             elif brand_token:
                 brand=catalog.get(brand_token)
@@ -1502,10 +1508,8 @@ def donat_page(brand_token=None,page=0,sid=None,telegram_only=False,uid=None):
             title.append('YuPay katalogi tasdiqlanmadi. Soxta paket yoki narx ko‘rsatilmaydi.')
     if not telegram_only:
         title.append('Xarid tartibi: paket → Player ID → zaxira tekshiruvi → Stars (XTR) to‘lovi → yetkazish.')
-        title.append('Avtomatik donat: '+('hisob va provayder zaxirasi tekshiriladi.' if uid is not None and game_checkout.enabled(uid) else 'bu hisob uchun haqiqiy to‘lov hozir faol emas. Bepul so‘rov yoki demo mavjud.'))
+        title.append('Avtomatik donat: '+('haqiqiy XTR to‘lovi faqat zaxira yetarli bo‘lsa ochiladi.' if uid is not None and game_checkout.enabled(uid) else 'bu hisob uchun haqiqiy to‘lov hozir faol emas. Pul olinmaydi.'))
         rows.append([{'text':'📋 Donat buyurtmalarim','callback_data':'gameorders'},{'text':'💳 To‘lov','callback_data':'fragment_checkout'}])
-    if not telegram_only and not sid:
-        rows.append([{'text':'🧪 Bepul donat demo','callback_data':'shopdemo:0'}])
     rows.append([{'text':'🔄 Yangilash','callback_data':'tgproducts:0' if telegram_only else 'pubg_uc'}])
     return screen('\n\n'.join(title),rows+back)
 
@@ -1797,14 +1801,8 @@ def handle(update,send,owner=None):
         if chat.get('type')!='private' or not user_id or chat.get('id')!=user_id:
             return
         value=callback.get('data','')
-        demo=re.fullmatch(r'shopdemo:([0-3])',value)
-        if demo:
-            text,markup=game_checkout.demo(int(demo[1]))
-            try:
-                send('editMessageText',{'chat_id':chat['id'],'message_id':msg['message_id'],'text':text,'reply_markup':markup})
-            except (TelegramError,KeyError):
-                send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
-            return
+        # Retire old demo buttons: route them through normal access checks to the live catalog.
+        if re.fullmatch(r'shopdemo:[0-3]',value): value='pubg_uc'
         if not subscription_gate(chat['id'],user_id,send,msg,owner): return
         if value=='gameorders':
             try: text=game_checkout.orders(user_id)
@@ -1960,10 +1958,7 @@ def handle(update,send,owner=None):
     if command=='/id':
         send('sendMessage',{'chat_id':chat['id'],'text':f'🆔 Sizning Telegram ID: {user_id}'})
         return
-    if command=='/demo':
-        text,markup=game_checkout.demo()
-        send('sendMessage',{'chat_id':chat['id'],'text':text,'reply_markup':markup})
-        return
+    if command=='/demo': command='/donat'
     if command not in ('/paysupport','/terms') and not subscription_gate(chat['id'],user_id,send,owner=owner): return
     if command=='/gameorders':
         try: text=game_checkout.orders(user_id)
@@ -2069,4 +2064,8 @@ def ui_selftest():
     _,card=card_payment_page(42)
     assert any(button.get('url')=='https://t.me/PremiumBot' for row in card['inline_keyboard'] for button in row)
     assert not any('hamyon-api.uz' in button.get('url','') for row in card['inline_keyboard'] for button in row)
-    return 'PASS: blue full-width marketplace menu, official Stars purchase route, admin-only Hamyon info, premium sticker selection, safe style fallback; no messages or payments sent'
+    with patch(__name__+'.yupay_key',return_value='ypk_test'),patch(__name__+'.yupay_get',return_value={'brands':[]}),patch(__name__+'.usd_uzs_rate',return_value=(None,'')):
+        text,markup=donat_page(uid=42)
+        assert 'demo' not in text.lower()
+        assert not any('shopdemo:' in button.get('callback_data','') for row in markup['inline_keyboard'] for button in row)
+    return 'PASS: blue marketplace, official Stars route, admin-only Hamyon info, premium sticker, live-only catalog, safe style fallback; no messages or payments sent'
