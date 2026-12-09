@@ -216,7 +216,7 @@ def main_menu(user_id, owner=None):
         [{'text':'🌟 Stars olish','callback_data':'fragment_stars'},{'text':'📋 Buyurtmalar','callback_data':'orders'}],
         [{'text':'💳 To‘lovlar','callback_data':'fragment_checkout'},{'text':'📣 SMM','callback_data':'smm'}],
         [{'text':'📚 Qo‘llanma','callback_data':'guide'},{'text':'☎️ Yordam','callback_data':'support'}],
-        [{'text':'🧪 Bepul demo','callback_data':'shopdemo:0'},{'text':'🎮 Donat buyurtmalari','callback_data':'gameorders'}],
+        [{'text':'💳 HUMO / UZCARD','callback_data':'card_payment'},{'text':'🎮 Donat buyurtmalari','callback_data':'gameorders'}],
         [{'text':'📢 Rasmiy kanal','url':'https://t.me/davlatbei'}]]
     if role_for(user_id,owner)!='user':
         rows.append([{'text':'🛡 Admin panel','callback_data':'admin','style':'primary'},{'text':'💰 Depozitlar','callback_data':'provider_deposits'}])
@@ -571,6 +571,20 @@ def fragment_menu():
     return screen(title, rows)
 
 
+def card_payment_page(uid,owner=None):
+    lines=['💳 HUMO / UZCARD','━━━━━━━━━━━━━━━━',
+           'HamyonAPI HUMO va UZCARD kartalariga kelgan pulni aniqlaydi. Kartadan o‘zi mablag‘ yechmaydi.',
+           'Telegram ichida UC, Stars, Premium va boshqa raqamli mahsulotlar faqat Telegram Stars (XTR) orqali to‘lanadi. HUMO/UZCARD orqali ushbu mahsulotlarga bevosita to‘lov qabul qilinmaydi.',
+           'Stars sotib olishda Telegram taklif qilgan rasmiy to‘lov usullaridan foydalaning. Karta qo‘llab-quvvatlanishi to‘lov oynasida ko‘rinadi. Karta raqami, CVV yoki SMS kodini bu botga yubormang.']
+    rows=[[{'text':'⭐ Stars olish (rasmiy)','url':'https://t.me/PremiumBot'}],
+          [{'text':'🎮 Donat Market','callback_data':'pubg_uc'},{'text':'⭐ Premium','callback_data':'premium'}]]
+    if role_for(uid,owner)!='user':
+        lines.append('Administrator: HamyonAPI do‘kon sozlamalarini rasmiy kabinetda tekshiring. Provayder depozitlari alohida to‘ldiriladi.')
+        rows.append([{'text':'HamyonAPI sozlamalari','url':'https://hamyon-api.uz/'},{'text':'Depozitlar','callback_data':'provider_deposits'}])
+    rows.append([{'text':'⬅️ Asosiy menyu','callback_data':'services'}])
+    return screen('\n\n'.join(lines),rows)
+
+
 def fragment_checkout_page(uid,send):
     # This page routes only to the existing durable Telegram XTR checkout.
     # External Fragment and Portals products are deliberately not invoiced.
@@ -602,6 +616,7 @@ def fragment_checkout_page(uid,send):
     else:
         text.append('Haqiqiy to‘lov ushbu akkaunt uchun faol emas. Bepul buyurtma so‘rovini yuborish mumkin.')
     text.append('Fragment orqali boshqa @username uchun Premium, kolleksion username va Portals NFT avtomatik yetkazilishi ulanmagan. Bu mahsulotlar uchun bot to‘lov olmaydi.')
+    rows.append([{'text':'💳 HUMO / UZCARD — ma’lumot','callback_data':'card_payment'}])
     rows.extend([[{'text':'⭐ Premium / bepul so‘rov','callback_data':'premium'},{'text':'🎁 Gift','callback_data':'gift'}],
                  [{'text':'🏷 Username Market','callback_data':'fragment_names'},{'text':'💎 NFT','callback_data':'nft'}],
                  [{'text':'📋 Buyurtmalarim','callback_data':'orders'},{'text':'💳 To‘lov holati','callback_data':'payment_status'}],
@@ -651,7 +666,7 @@ def customer_wallet_page(uid):
         lines.append('Buyurtmalar bazasi hozir tasdiqlanmadi.')
     lines.append('Raqamli mahsulotlar Telegram Stars orqali to‘lanadi. Bank kartasi, CVV yoki SMS kodini botga yubormang.')
     return screen('\n\n'.join(lines),[
-        [{'text':'💳 Mahsulot uchun to‘lov','callback_data':'fragment_checkout'}],
+        [{'text':'💳 Mahsulot uchun to‘lov','callback_data':'fragment_checkout'},{'text':'💳 HUMO / UZCARD','callback_data':'card_payment'}],
         [{'text':'🌟 Stars olish','callback_data':'fragment_stars'},{'text':'📋 Buyurtmalar','callback_data':'orders'}],
         [{'text':'💎 Tonkeeper','callback_data':'tonwallet'},{'text':'🪙 Tokenlar','callback_data':'tontokens'}],
         [{'text':'🔗 Telegram Business','callback_data':'customer_business'}],
@@ -1469,6 +1484,7 @@ def provider_deposits_page(uid,owner):
 
 
 def view(name,chat_id,user_id,owner=None,identity=None):
+    if name=='card_payment': return card_payment_page(user_id,owner)
     if name=='provider_deposits': return provider_deposits_page(user_id,owner)
     if name=='customer_wallet': return customer_wallet_page(user_id)
     if name=='tonwallet': return ton_market.wallet_page()
@@ -1523,7 +1539,7 @@ def view(name,chat_id,user_id,owner=None,identity=None):
         return digital_service(name)
     if name=='billing':
         status='faol' if premium.enabled() else 'hozircha faol emas'
-        return screen('💳 To‘lovlar\n\nPremium va Gift buyurtmalari Telegram Stars (XTR) orqali to‘lanadi. Savdo: '+status+'.\nUzum yoki Visa kartasiga to‘g‘ridan-to‘g‘ri pul yubormang. Alohida bot balansi mavjud emas.',
+        return screen('💳 To‘lovlar\n\nPremium va Gift buyurtmalari Telegram Stars (XTR) orqali to‘lanadi. Savdo: '+status+'.\nHUMO, UZCARD yoki Visa kartasiga ushbu raqamli mahsulotlar uchun to‘g‘ridan-to‘g‘ri pul yubormang. Alohida bot balansi mavjud emas.',
             [[{'text':'💫 Stars balansini ochish','url':'tg://stars'}],[{'text':'📋 Buyurtmalar','callback_data':'orders'}],[{'text':'⬅️ Asosiy menyu','callback_data':'services'}]])
     if name=='account':
         return profile_page(user_id,owner,identity=identity)
