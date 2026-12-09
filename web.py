@@ -15,6 +15,7 @@ import shop_selftest
 import ton_market
 import stars_resale
 import game_checkout
+import tgtools
 import threading
 
 def hamyon_verify_once():
@@ -120,6 +121,7 @@ def main():
     # Isolated mocks only: this checks checkout logic without Telegram calls or spending.
     print(shop_selftest.run(),flush=True)
     print(game_checkout.selftest(),flush=True)
+    print(tgtools.selftest(),flush=True)
     print(bot.ui_selftest(),flush=True)
     hamyon_verify_once()
     token = os.environ.get('TELEGRAM_BOT_TOKEN','').strip()
@@ -224,6 +226,7 @@ def main():
                 print('Game ledger probe unavailable: '+type(error).__name__,flush=True)
             print(ton_market.health(),flush=True)
             print(stars_resale.health(),flush=True)
+            print(tgtools.health(),flush=True)
             # Partner API startup probe: GET market quotes only; no trading or spending.
             partner_key=os.getenv('NFT_PROVIDER_API_KEY','').strip()
             if partner_key:
@@ -415,7 +418,7 @@ def main():
             print('Webhook configured for @'+identity.get('username','bot'),flush=True)
             print('Webhook verification: exact shop URL confirmed; pending='+str(actual.get('pending_update_count','unknown')),flush=True)
             threading.Thread(target=game_checkout.worker,args=(send,),daemon=True,name='game-reconciliation').start()
-            print('Game reconciliation worker started; purchases still require verified pilot and funded order',flush=True)
+            print('Game reconciliation worker started; purchases require authorization and funded order',flush=True)
         else:
             print('Waiting for a new TELEGRAM_BOT_TOKEN in environment.',flush=True)
         server.serve_forever()
