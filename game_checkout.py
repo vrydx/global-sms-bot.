@@ -10,6 +10,7 @@ OID=re.compile(r'game:[A-Za-z0-9_-]{20,60}')
 BASE=('pubg-mobile','mobile-legends','mlbb','free-fire','garena-free-fire')
 pending={}
 lock=threading.Lock()
+wake=threading.Event()
 
 def enabled(uid):
     return os.getenv('GAME_SALES_ENABLED')=='1' and premium.bridge_configured() and os.getenv('PREMIUM_DB_MODE')=='durable' and premium.markup_percent()==10 and bool(premium.support()) and premium.pilot_allowed(uid)
@@ -93,7 +94,7 @@ def message(send,uid,text,rows=None):
 
 def prompt(uid,sid,send):
     try:
-        if not enabled(uid): return message(send,uid,'Haqiqiy donat savdosi hozir sinov uchun yopiq. /demo orqali bepul namoyishni oching.')
+        if not enabled(uid): return message(send,uid,'Haqiqiy donat savdosi bu hisob uchun hali faol emas.')
         p=product(sid)
         if not p: raise ValueError('Unavailable product')
         if balance()<reserve_cost(money(p['expected_usd'])): return message(send,uid,'YuPay zaxirasi yetarli emas. Pul olinmadi.')
@@ -139,7 +140,9 @@ def precheckout(q,send):
     try:
         uid=q['from']['id']; oid=q['invoice_payload']
         if enabled(uid) and type(uid) is int and OID.fullmatch(oid) and q['currency']=='XTR':
-            ok=premium.bridge('game_reserve',uid=uid,id=oid,amount=q['total_amount'],currency='XTR',query_id=q['id'],balance_usd=format(balance(),'.2f')).get('ok') is True
+            row=premium.bridge('game_lookup',uid=uid,id=oid).get('row')
+            if row and row.get('price')==q['total_amount']:
+                ok=premium.bridge('game_reserve',uid=uid,id=oid,amount=q['total_amount'],currency='XTR',query_id=q['id'],balance_usd=format(balance(),'.2f')).get('ok') is True
     except Exception: pass
     result={'pre_checkout_query_id':q['id'],'ok':ok}
     if not ok: result['error_message']='Zaxira yoki buyurtma tasdiqlanmadi. Pul olinmadi.'
@@ -150,6 +153,8 @@ def payment(msg,send):
     if msg.get('chat',{}).get('type')!='private' or msg['chat'].get('id')!=uid or d.get('currency')!='XTR' or not OID.fullmatch(d.get('invoice_payload','')): return
     result=premium.bridge('game_claim',uid=uid,id=d['invoice_payload'],amount=d['total_amount'],currency='XTR',charge=d['telegram_payment_charge_id'])
     if result.get('duplicate'): return
+    if result.get('ok') is True:
+        wake.set()
     message(send,uid,'To‘lov qayd etildi. /gameorders orqali kuzating.' if result.get('ok') is True else 'To‘lov qo‘lda tekshiriladi. /paysupport')
 
 def transition(row,to,**extra):
@@ -194,6 +199,16 @@ def reconcile(row,send):
             valid_status(row,data)
         except urllib.error.HTTPError as error:
             if error.code in (400,403,422):
+                # An order refusal followed by an explicit not-found is evidence
+                # that this immutable order ID was never charged.
+                try:
+                    api(path)
+                except urllib.error.HTTPError as check:
+                    if check.code==404:
+                        refund(row,send)
+                        return
+                except Exception:
+                    pass
                 if transition(row,'review'): notify(row,send,'Provayder buyurtmani rad etdi yoki narx o‘zgardi. /paysupport')
         except Exception: pass
         return
@@ -218,7 +233,8 @@ def worker(send):
                 try: reconcile(row,send)
                 except Exception as e: print('Game reconciliation: '+type(e).__name__,flush=True)
         except Exception: pass
-        time.sleep(30)
+        wake.wait(20)
+        wake.clear()
 
 def orders(uid):
     rows=premium.bridge('game_list',uid=uid).get('rows',[])
@@ -252,7 +268,7 @@ def selftest():
     with patch(__name__+'.balance',return_value=Decimal(0)),patch(__name__+'.enabled',return_value=True),patch(__name__+'.refund') as rf,patch(__name__+'.api',side_effect=AssertionError('Unexpected provider order')):
         reconcile({**row,'state':'paid'},lambda *args:None)
         assert rf.called
-    with patch(__name__+'.enabled',return_value=True),patch(__name__+'.balance',return_value=Decimal(0)),patch.object(premium,'bridge',return_value={'ok':False}):
+    with patch(__name__+'.enabled',return_value=True),patch(__name__+'.balance',return_value=Decimal(0)),patch.object(premium,'bridge',side_effect=[{'row':{'price':100}},{'ok':False}]):
         calls=[]
         precheckout({'from':{'id':42},'id':'q','invoice_payload':row['id'],'currency':'XTR','total_amount':100},lambda m,p:calls.append((m,p)))
         assert calls[0][1]['ok'] is False
