@@ -2,6 +2,8 @@
 import json
 import os
 import re
+import socket
+import ssl
 import urllib.error
 import urllib.request
 from decimal import Decimal, InvalidOperation
@@ -16,9 +18,12 @@ def configured():
     return bool(re.fullmatch(r'tgt_[A-Za-z0-9_-]{16,256}',os.getenv('TGTOOLS_API_KEY','').strip()))
 
 def read(path):
-    if path not in ROUTES or not configured():
+    if path not in ROUTES or (path!='/api/purchase/prices' and not configured()):
         raise ValueError('TGTools route or configuration unavailable')
-    req=urllib.request.Request(ROOT+path,headers={'X-Api-Key':os.environ['TGTOOLS_API_KEY'].strip(),'Accept':'application/json','User-Agent':'DigitalMarketReadOnly/1.0'},method='GET')
+    headers={'Accept':'application/json','User-Agent':'DigitalMarketReadOnly/1.0'}
+    if configured():
+        headers['X-Api-Key']=os.environ['TGTOOLS_API_KEY'].strip()
+    req=urllib.request.Request(ROOT+path,headers=headers,method='GET')
     with urllib.request.build_opener(NoRedirect()).open(req,timeout=4) as response:
         raw=response.read(500001)
     if len(raw)>500000:
@@ -59,26 +64,42 @@ def collections():
             names.append(' '.join(item['name'].split())[:90])
     return names
 
+def error_label(error):
+    if isinstance(error,urllib.error.HTTPError):
+        return 'HTTP '+str(error.code)
+    if isinstance(error,urllib.error.URLError):
+        reason=error.reason
+        if isinstance(reason,socket.gaierror):
+            return 'DNS lookup failed'
+        if isinstance(reason,ssl.SSLError):
+            return 'TLS verification failed'
+        if isinstance(reason,TimeoutError):
+            return 'connection timeout'
+        if isinstance(reason,ConnectionRefusedError):
+            return 'connection refused'
+        return 'network connection unavailable'
+    return type(error).__name__
+
 def health():
     if not configured():
         return 'TGTools: not configured'
+    lines=[]
     try:
         balance=wallet()
-    except urllib.error.HTTPError as e:
-        return 'TGTools authentication: HTTP '+str(e.code)
+        lines.append('TGTools: authenticated; TON balance '+format(balance,'f'))
     except Exception as e:
-        return 'TGTools wallet probe unavailable: '+type(e).__name__
-    lines=['TGTools: authenticated; TON balance '+format(balance,'f')]
+        lines.append('TGTools wallet probe unavailable: '+error_label(e))
     try:
         p=prices()
         lines.append('TGTools prices: verified; 100 Stars '+format(p['stars_price_ton']*100,'f')+' TON; 3m Premium '+format(p['premium_3m_ton'],'f')+' TON')
     except Exception as e:
-        lines.append('TGTools prices unavailable: '+type(e).__name__)
+        lines.append('TGTools prices unavailable: '+error_label(e))
     try:
         lines.append('TGTools NFT catalog: verified; '+str(len(collections()))+' collections; purchases disabled')
     except Exception as e:
-        lines.append('TGTools catalog unavailable: '+type(e).__name__)
+        lines.append('TGTools catalog unavailable: '+error_label(e))
     return '\n'.join(lines)
+
 
 def page():
     import bot
@@ -116,4 +137,8 @@ def selftest():
         raise AssertionError('Write route permitted')
     except ValueError:
         pass
-    return 'PASS: TGTools read-only wallet, prices, NFT collection and blocked purchase route'
+    assert error_label(urllib.error.URLError(socket.gaierror(-2,'test'))) == 'DNS lookup failed'
+    with patch.dict(os.environ,{'TGTOOLS_API_KEY':'tgt_test_only_0123456789'}),patch(__name__+'.read',side_effect=[urllib.error.URLError(socket.gaierror(-2,'test')),{'stars_price_ton':Decimal('.01'),'premium_3m_ton':8,'premium_6m_ton':14,'premium_12m_ton':24},{'items':[]}]):
+        h=health()
+        assert 'DNS lookup failed' in h and 'prices: verified' in h and 'catalog: verified' in h
+    return 'PASS: TGTools independent read-only wallet, prices, NFT collection, network diagnostics and blocked purchase route'
