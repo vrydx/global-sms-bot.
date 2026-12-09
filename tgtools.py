@@ -13,7 +13,7 @@ import urllib.error
 import urllib.request
 from decimal import Decimal, InvalidOperation
 
-HOST='api.tg-tools.shop'
+HOST='api.tg-tools.site'  # Current API host shown in the merchant's TGTools bot.
 ROOT='https://'+HOST
 _dns_lock=threading.Lock()
 _dns_cache=None
@@ -113,7 +113,7 @@ def read(path):
     if path not in ROUTES or (path!='/api/purchase/prices' and not configured()):
         raise ValueError('TGTools route or configuration unavailable')
     headers={'Accept':'application/json','User-Agent':'DigitalMarketReadOnly/1.0'}
-    if configured():
+    if path!='/api/purchase/prices' and configured():
         headers['X-Api-Key']=os.environ['TGTOOLS_API_KEY'].strip()
     req=urllib.request.Request(ROOT+path,headers=headers,method='GET')
     try:
@@ -152,17 +152,6 @@ def parse_prices(raw):
 
 def prices():
     return parse_prices(read('/api/purchase/prices'))
-
-def public_site_prices():
-    # Only the provider's public endpoint, with no credential and no redirects.
-    req=urllib.request.Request('https://tg-tools.shop/api/purchase/prices',headers={'Accept':'application/json','User-Agent':'DigitalMarketReadOnly/1.0'},method='GET')
-    with urllib.request.build_opener(NoRedirect()).open(req,timeout=4) as response:
-        if response.headers.get_content_type()!='application/json':
-            raise ValueError('Not a JSON API response')
-        raw=response.read(64001)
-    if len(raw)>64000:
-        raise ValueError('Price response too large')
-    return parse_prices(json.loads(raw,parse_float=Decimal))
 
 def collections():
     data=read('/api/marketplace/collections?offset=0&limit=8')
@@ -208,11 +197,6 @@ def health():
         lines.append('TGTools prices: verified; 100 Stars '+format(p['stars_price_ton']*100,'f')+' TON; 3m Premium '+format(p['premium_3m_ton'],'f')+' TON')
     except Exception as e:
         lines.append('TGTools prices unavailable: '+error_label(e))
-        try:
-            p=public_site_prices()
-            lines.append('TGTools website public prices: verified (no key); 100 Stars '+format(p['stars_price_ton']*100,'f')+' TON')
-        except Exception as web_error:
-            lines.append('TGTools website public prices unavailable: '+error_label(web_error))
     try:
         lines.append('TGTools NFT catalog: verified; '+str(len(collections()))+' collections; purchases disabled')
     except Exception as e:
@@ -231,15 +215,9 @@ def page():
             lines.extend([str(n)+' Stars: '+format(p['stars_price_ton']*n,'f')+' TON (hisoblangan)' for n in (50,100,500,1000)])
             lines.extend([str(n)+' oy Premium: '+format(p['premium_'+str(n)+'m_ton'],'f')+' TON' for n in (3,6,12)])
         except Exception:
-            try:
-                p=public_site_prices()
-                lines.append('Rasmiy saytning umumiy narxlari (shaxsiy API narxi emas).')
-                lines.extend([str(n)+' Stars: '+format(p['stars_price_ton']*n,'f')+' TON' for n in (50,100,500,1000)])
-                lines.extend([str(n)+' oy Premium: '+format(p['premium_'+str(n)+'m_ton'],'f')+' TON' for n in (3,6,12)])
-            except Exception:
-                lines.append('Jonli narxlar tasdiqlanmadi. StarsAPI katalogidan foydalaning.')
+            lines.append('Jonli narxlar tasdiqlanmadi. StarsAPI katalogidan foydalaning.')
     lines.append('Bu provayder narxlari, sotuv uchun yakuniy hisob emas. Bot orqali TGTools xaridi hali ochilmagan; pul olinmaydi.')
-    return bot.screen('\n\n'.join(lines),[[{'text':'⭐ StarsAPI narxlari','callback_data':'fragment_stars'}],[{'text':'NFT kolleksiyalari','callback_data':'tgt_nft'}],[{'text':'TGTools rasmiy sayt','url':'https://tg-tools.shop/' }],[{'text':'Orqaga','callback_data':'fragment'}]])
+    return bot.screen('\n\n'.join(lines),[[{'text':'⭐ StarsAPI narxlari','callback_data':'fragment_stars'}],[{'text':'NFT kolleksiyalari','callback_data':'tgt_nft'}],[{'text':'Orqaga','callback_data':'fragment'}]])
 
 def nft_page():
     import bot
@@ -249,8 +227,8 @@ def nft_page():
         lines.extend(names or ['Kolleksiya topilmadi.'])
     except Exception:
         lines.append('Katalog hozir tasdiqlanmadi.')
-    lines.append('API avtomatik xaridi uchun 500 TON jami depozit tarixi talab qilinadi. NFT TON hamyoniga yuboriladi. Bot bu bo‘limda pul olmaydi.')
-    return bot.screen('\n\n'.join(lines),[[{'text':'💎 Telegram Resale NFT','callback_data':'resale:0'}],[{'text':'💎 TON NFT katalogi','callback_data':'tonmarket'}],[{'text':'TGTools rasmiy sayt','url':'https://tg-tools.shop/' }],[{'text':'Orqaga','callback_data':'nft'}]])
+    lines.append('NFT avtomatik xaridi hozir faollashtirilmagan. Bot bu bo‘limda pul olmaydi.')
+    return bot.screen('\n\n'.join(lines),[[{'text':'💎 Telegram Resale NFT','callback_data':'resale:0'}],[{'text':'💎 TON NFT katalogi','callback_data':'tonmarket'}],[{'text':'Orqaga','callback_data':'nft'}]])
 
 def wallet_page(uid,owner):
     import bot
@@ -296,7 +274,11 @@ def selftest():
         response=opener.return_value.open.return_value.__enter__.return_value
         response.headers.get_content_type.return_value='application/json'
         response.read.return_value=b'{"stars_price_ton":0.01,"premium_3m_ton":8,"premium_6m_ton":14,"premium_12m_ton":24}'
-        assert public_site_prices()['stars_price_ton']==Decimal('.01')
+        assert prices()['stars_price_ton']==Decimal('.01')
         req=opener.return_value.open.call_args.args[0]
-        assert req.full_url=='https://tg-tools.shop/api/purchase/prices' and not req.has_header('X-api-key') and not req.has_header('Authorization')
-    return 'PASS: TGTools DNS fallback, TLS hostname, public price probe without key, safe catalog routes; no purchases'
+        assert req.full_url=='https://api.tg-tools.site/api/purchase/prices' and not req.has_header('X-api-key') and not req.has_header('Authorization')
+        response.read.return_value=b'{"balance":0}'
+        assert wallet()==0
+        req=opener.return_value.open.call_args.args[0]
+        assert req.full_url=='https://api.tg-tools.site/api/wallet' and req.has_header('X-api-key')
+    return 'PASS: TGTools new .site API host, DNS fallback, verified TLS, public prices without key, wallet authentication and read-only routes; no purchases'
