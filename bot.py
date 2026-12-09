@@ -16,6 +16,7 @@ import business_shop
 import ton_market
 import stars_resale
 import game_checkout
+import tgtools
 
 def blue_keyboard(rows):
     return [[{**button,'style':'danger' if button.get('style')=='danger' else 'primary'} for button in row] for row in rows]
@@ -641,6 +642,7 @@ def fragment_menu():
         [{'text':'📈 NFT Trader','callback_data':'trader'},{'text':'📋 NFT Rent','callback_data':'tonrent'}],
         [{'text':'💰 Earn GRAM','callback_data':'earn'},{'text':'🧮 NFT narxi','callback_data':'portals_quotes'}],
         [{'text':'🎮  Game Donat','callback_data':'pubg_uc'}],
+        [{'text':'TGTools • Stars / Premium / NFT','callback_data':'tgt_prices'}],
         [{'text':'💳  To‘lov va Stars','callback_data':'fragment_checkout'}],
         [{'text':'📋 Buyurtmalar','callback_data':'orders'},{'text':'👤 Profil','callback_data':'account'}],
         [{'text':'📣 Boshqa xizmatlar','callback_data':'fragment_other'}],
@@ -1081,6 +1083,7 @@ def nft_page():
          [{'text':'💎 NFTga yangilanadigan Giftlar','callback_data':'gpage:1:0'}],
          [{'text':'💎 Sotuvdagi TON NFTlar','callback_data':'tonmarket'},{'text':'📋 NFT Rent','callback_data':'tonrent'}],
          [{'text':'🧮 NFT narxi va ustama','callback_data':'portals_quotes'}],
+         [{'text':'TGTools NFT kolleksiyalari','callback_data':'tgt_nft'}],
          [{'text':'📈 NFT Trader','callback_data':'trader'},{'text':'💰 Earn GRAM','callback_data':'earn'}],
          [{'text':'💳 To‘lov holati','callback_data':'payment_status'}],
          [{'text':'⬅️ Asosiy menyu','callback_data':'services'}]])
@@ -1584,6 +1587,8 @@ def provider_deposits_page(uid,owner):
 
 
 def view(name,chat_id,user_id,owner=None,identity=None):
+    if name=='tgt_prices': return tgtools.page()
+    if name=='tgt_nft': return tgtools.nft_page()
     if name=='card_payment': return card_payment_page(user_id,owner)
     if name=='provider_deposits': return provider_deposits_page(user_id,owner)
     if name=='customer_wallet': return customer_wallet_page(user_id)
