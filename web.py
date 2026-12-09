@@ -120,6 +120,7 @@ def main():
     # Isolated mocks only: this checks checkout logic without Telegram calls or spending.
     print(shop_selftest.run(),flush=True)
     print(game_checkout.selftest(),flush=True)
+    print(bot.ui_selftest(),flush=True)
     hamyon_verify_once()
     token = os.environ.get('TELEGRAM_BOT_TOKEN','').strip()
     if token and not re.fullmatch(r'\d+:[A-Za-z0-9_-]+',token):
@@ -184,6 +185,11 @@ def main():
             if urlparse(base).scheme!='https' or not urlparse(base).netloc:
                 raise SystemExit('Set PUBLIC_BASE_URL to your HTTPS service URL.')
             identity=send('getMe')
+            try:
+                _,sticker_kind=bot.welcome_sticker_choice(send)
+                print('Welcome sticker: '+sticker_kind,flush=True)
+            except Exception:
+                print('Welcome sticker: unavailable',flush=True)
             if str(identity.get('username','')).casefold()!='fhjjkobot':
                 raise SystemExit('Unexpected bot identity; refusing to change webhook.')
             expected_webhook=base+'/telegram'
