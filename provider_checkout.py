@@ -189,8 +189,13 @@ def tg_recipient_result(raw,username):
         return False
     for obj in tgtools.response_objects(raw):
         actual=obj.get('username')
+        # TGTools documents this lookup's eligibility as Premium eligibility.
+        # An explicit Stars denial, or a generic denial without matching Premium
+        # ineligibility, remains a hard stop. A found username is not a delivery test.
+        premium_only_denial=(obj.get('eligible') is False and obj.get('premiumEligible') is False)
         if (obj.get('found') is True and isinstance(actual,str) and actual.strip().lstrip('@').casefold()==username.casefold()
-            and obj.get('eligible') is not False and obj.get('isSuccess') is not False):
+            and (obj.get('eligible') is not False or premium_only_denial)
+            and obj.get('starsEligible') is not False and obj.get('isSuccess') is not False):
             return True
     return False
 
@@ -201,17 +206,18 @@ def tg_recipient(username):
     raise ValueError('TGTools recipient unavailable')
 
 def tg_recipient_probe():
-    # Test only genuine, publicly listed usernames. Never require a specific
-    # celebrity account to accept Stars; some accounts cannot receive them.
-    support=premium.support()
-    support=support.strip().removeprefix('https://t.me/').lstrip('@') if isinstance(support,str) else ''
-    choices=list(dict.fromkeys(u for u in (support,'durov') if USERNAME.fullmatch(u)))
+    # Explicit merchant-selected recipient, otherwise configured support.
+    target=os.getenv('TGTOOLS_PROBE_USERNAME','').strip().lstrip('@')
+    if not target:
+        support=premium.support()
+        target=support.strip().removeprefix('https://t.me/').lstrip('@') if isinstance(support,str) else ''
+    choices=[target] if USERNAME.fullmatch(target) else []
     results=[]
     for user in choices:
         try:
             raw=tgapi('/api/purchase/user/'+urllib.parse.quote(user,safe=''))
             if tg_recipient_result(raw,user):
-                return True,'recipient verified'
+                return True,'recipient username verified for Stars lookup (@'+user+')'
             # Record booleans only; never record personal profile or response values.
             flags=[]
             for obj in tgtools.response_objects(raw):
@@ -618,6 +624,8 @@ def selftest():
     assert not tg_recipient_result({'isSuccess':True,'data':{'username':'example_user','found':False}},'example_user')
     assert not tg_recipient_result({'isSuccess':True,'data':{'username':'example_user','found':True,'eligible':False}},'example_user')
     assert not tg_recipient_result({'isSuccess':False,'data':{'username':'example_user','found':True}},'example_user')
-    with patch.object(premium,'support',return_value='@example_user'),patch(__name__+'.tgapi',return_value={'isSuccess':True,'data':{'username':'example_user','found':True,'eligible':True}}):
-        assert tg_recipient_probe()==(True,'recipient verified')
+    assert tg_recipient_result({'isSuccess':True,'data':{'username':'example_user','found':True,'eligible':False,'premiumEligible':False}},'example_user')
+    assert not tg_recipient_result({'isSuccess':True,'data':{'username':'example_user','found':True,'eligible':False,'premiumEligible':False,'starsEligible':False}},'example_user')
+    with patch.dict(os.environ,{'TGTOOLS_PROBE_USERNAME':'example_user'}),patch(__name__+'.tgapi',return_value={'isSuccess':True,'data':{'username':'example_user','found':True,'eligible':True}}):
+        assert tg_recipient_probe()==(True,'recipient username verified for Stars lookup (@example_user)')
     return 'PASS: StarsAPI and TGTools pilot checkout, recipient eligibility and actual response envelope, funded XTR approval, zero reserve rejection, duplicate receipt guard; no purchases made'
