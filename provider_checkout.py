@@ -12,8 +12,9 @@ import urllib.parse
 import urllib.request
 from decimal import Decimal, ROUND_CEILING
 import premium
+import tgtools
 
-OID=re.compile(r'(sapi):[A-Za-z0-9_-]{20,50}')
+OID=re.compile(r'(sapi|tapi):[A-Za-z0-9_-]{20,50}')
 PROVIDER_ID=re.compile(r'[A-Za-z0-9_-]{1,128}')
 USERNAME=re.compile(r'[A-Za-z][A-Za-z0-9_]{2,31}')
 wake=threading.Event()
@@ -23,8 +24,8 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 def decimal(value):
-    if type(value) is int:
-        value=str(value)
+    if type(value) is int or isinstance(value,Decimal):
+        value=format(value,'f')
     if not isinstance(value,str) or not re.fullmatch(r'\d{1,12}(?:\.\d{1,8})?',value):
         raise ValueError('Invalid provider amount')
     return Decimal(value)
@@ -50,6 +51,8 @@ def enabled(p,uid):
         return False
     if p=='sapi':
         return os.getenv('STARSAPI_SALES_ENABLED')=='1' and bool(os.getenv('FRAGMENT_PROVIDER_API_KEY','').strip()) and (os.getenv('STARSAPI_SALES_PUBLIC')=='1' or str(uid)==os.getenv('STARSAPI_PILOT_USER_ID','') or premium.pilot_allowed(uid))
+    if p=='tapi':
+        return os.getenv('TGTOOLS_SALES_ENABLED')=='1' and tgtools.configured() and str(uid)==os.getenv('TGTOOLS_PILOT_USER_ID','')
     return False
 
 def request(root,path,headers,body=None,timeout=3,post=False):
@@ -161,6 +164,125 @@ def stars_snapshot(kind,amount,username,quote=None,check_recipient=True):
         raise ValueError('Price outside launch limits')
     return {'kind':kind,'username':username,'amount':amount,'price':price,'cost_usd':fmt(usd),'asset':asset,'asset_cost':fmt(cost)},balance
 
+def tgapi(path,body=None,oid=None):
+    # Only documented routes on the merchant-confirmed host.
+    get_ok=(path in ('/api/wallet','/api/purchase/prices') or re.fullmatch(r'/api/purchase/user/[A-Za-z][A-Za-z0-9_]{2,31}',path) or re.fullmatch(r'/api/transaction/[1-9][0-9]{0,18}',path))
+    post_ok=(path=='/api/purchase/stars' and isinstance(body,dict) and prefix(oid)=='tapi' and body.get('trackingCode')==oid)
+    if not tgtools.configured() or not ((get_ok and body is None) or post_ok):
+        raise ValueError('Invalid TGTools route')
+    key=os.environ['TGTOOLS_API_KEY'].strip()
+    req=urllib.request.Request(tgtools.ROOT+path, data=json.dumps(body).encode() if post_ok else None,headers={'X-Api-Key':key,'Accept':'application/json','Content-Type':'application/json','User-Agent':'DigitalMarket/1.0'},method='POST' if post_ok else 'GET')
+    with urllib.request.build_opener(NoRedirect()).open(req,timeout=30 if post_ok else 2.5) as response:
+        raw=response.read(500001)
+        status=response.status
+    if len(raw)>500000 or not 200<=status<300:
+        raise ValueError('TGTools response unavailable')
+    data=json.loads(raw,parse_float=Decimal)
+    if not isinstance(data,dict) or data.get('success') is False or data.get('ok') is False:
+        raise ValueError('TGTools response rejected')
+    return data
+
+def tg_recipient(username):
+    raw=tgapi('/api/purchase/user/'+urllib.parse.quote(username,safe=''))
+    for obj in tgtools.response_objects(raw):
+        if obj.get('found') is True and isinstance(obj.get('username'),str) and obj['username'].lstrip('@').lower()==username.lower():
+            return True
+    raise ValueError('TGTools recipient unavailable')
+
+def ton_reference():
+    # Use the existing provider's actual USD and TON quote for the same lot.
+    # No guessed FX rate, or treating USDT as TON.
+    status,data=sapi('/stars/pricing',{'amount':100})
+    if status!=200 or data.get('ok') is not True or not isinstance(data.get('result'),dict):
+        raise ValueError('TON reference unavailable')
+    q=data['result']
+    if q.get('amount')!=100 or not isinstance(q.get('total'),dict):
+        raise ValueError('TON reference invalid')
+    total=q['total']
+    usd=decimal(total['usd'])
+    ton=decimal(total['ton'] if 'ton' in total else total['selected'] if q.get('currency')=='ton' else None)
+    if not 0<usd<=25 or not 0<ton<=30:
+        raise ValueError('TON reference invalid')
+    rate=usd/ton
+    if not Decimal('.05')<=rate<=Decimal('100'):
+        raise ValueError('TON reference outside bounds')
+    return rate
+
+def tg_snapshot(kind,amount,username,quote=None,check_recipient=True):
+    if kind!='stars' or type(amount) is not int or not 50<=amount<=100 or not USERNAME.fullmatch(username):
+        raise ValueError('TGTools pilot limits')
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        balance=pool.submit(tgapi,'/api/wallet')
+        price=pool.submit(tgapi,'/api/purchase/prices')
+        fx=pool.submit(ton_reference)
+        recipient=pool.submit(tg_recipient,username)
+        b=tgtools.parse_wallet(balance.result())
+        p=tgtools.parse_prices(price.result())
+        rate=fx.result()
+        recipient.result()
+    # Authenticated per-star TON price only; reserve 0.10 TON plus 5% cost.
+    unit=p.get('stars_price_ton')
+    if unit is None or unit<=0:
+        raise ValueError('Authenticated Stars TON price unavailable')
+    cost=(unit*amount*Decimal('1.05')+Decimal('.10')).quantize(Decimal('.00000001'),rounding=ROUND_CEILING)
+    usd=(cost*rate*Decimal('1.05')).quantize(Decimal('.000001'),rounding=ROUND_CEILING)
+    if not 0<cost<=30 or not 0<usd<=25 or b<cost:
+        raise ValueError('Insufficient TGTools reserve')
+    import bot
+    price=bot.fragment_price(usd)
+    if not 1<=price<=10000:
+        raise ValueError('Price outside pilot limit')
+    return {'kind':kind,'username':username,'amount':amount,'price':price,'cost_usd':fmt(usd),'asset':'ton','asset_cost':fmt(cost)},b
+
+def tg_offer(uid,kind,amount,username):
+    if not enabled('tapi',uid) or kind!='stars' or type(amount) is not int or not 50<=amount<=100:
+        return None
+    record,_=tg_snapshot(kind,amount,username)
+    oid=create('tapi',uid,record)
+    return {'text':'TGTools sinov xaridi • '+str(record['price'])+' ⭐','callback_data':'providerpay:'+oid}
+
+def tg_transaction_id(value):
+    if type(value) is int:
+        value=str(value)
+    if not isinstance(value,str) or not re.fullmatch(r'[1-9][0-9]{0,18}',value):
+        raise ValueError('Invalid TGTools transaction ID')
+    return value
+
+def tg_submit(row,send):
+    # The docs only guarantee tracking-code duplicate protection for completed
+    # transactions. A timeout is ambiguous: never resubmit automatically.
+    detail=tgapi('/api/purchase/stars',{'recipientUsername':row['username'],'amount':row['amount'],'paymentMethod':'ton','payFromBalance':True,'trackingCode':row['id']},row['id'])
+    for obj in tgtools.response_objects(detail):
+        if 'transactionId' in obj:
+            tid=tg_transaction_id(obj['transactionId'])
+            transition(row,'pending',provider_id=tid)
+            return
+    review(row,send)
+
+def tg_poll(row,send):
+    tid=tg_transaction_id(row['provider_id'])
+    raw=tgapi('/api/transaction/'+tid)
+    for obj in tgtools.response_objects(raw):
+        if 'id' not in obj:
+            continue
+        if tg_transaction_id(obj['id'])!=tid:
+            return review(row,send)
+        username=obj.get('recipientUsername')
+        if not isinstance(username,str) or username.lstrip('@').lower()!=row['username'].lower():
+            return review(row,send)
+        if 'amount' in obj and obj['amount']!=row['amount']:
+            return review(row,send)
+        if obj.get('status')=='Completed':
+            actual=tgtools.amount(obj.get('costTon'))
+            if actual<=0 or actual>decimal(row['asset_cost']):
+                return review(row,send)
+            if transition(row,'fulfilled'):
+                notify(row,send,'✅ '+label(row)+' @'+row['username']+' ga TGTools orqali yetkazildi.')
+        elif obj.get('status') in ('Failed','Cancelled','Refunded'):
+            # No documented guarantee of a failed order returning all funds.
+            return review(row,send)
+        return
+
 def create(p,uid,quote):
     oid=p+':'+secrets.token_urlsafe(24)
     if premium.bridge(p+'_create',uid=uid,id=oid,**quote).get('ok') is not True:
@@ -195,7 +317,7 @@ def invoice(uid,oid,send):
         message(send,uid,'Buyurtma tasdiqlanmadi. Pul olinmadi. Qayta tanlang.')
 
 def snapshot(row):
-    q,b=stars_snapshot(row['kind'],row['amount'],row['username'])
+    q,b=(tg_snapshot if prefix(row['id'])=='tapi' else stars_snapshot)(row['kind'],row['amount'],row['username'])
     if q['asset']!=row['asset'] or decimal(q['cost_usd'])>decimal(row['cost_usd']) or decimal(q['asset_cost'])>decimal(row['asset_cost']) or b<decimal(row['asset_cost']) or q['price']>row['price']:
         raise ValueError('Price or reserve changed')
     return q,b
@@ -297,7 +419,7 @@ def reconcile(row,send):
             review(row,send)
         return
     if state=='pending':
-        return stars_poll(row,send)
+        return (tg_poll if p=='tapi' else stars_poll)(row,send)
     if state!='paid':
         return
     try:
@@ -310,13 +432,13 @@ def reconcile(row,send):
     if not r:
         return
     try:
-        stars_submit(r,send)
+        (tg_submit if p=='tapi' else stars_submit)(r,send)
     except Exception:
         review(r,send) # Never retry an ambiguous debit or refund blindly.
 
 def worker(send):
     while True:
-        for p in ('sapi',):
+        for p in ('sapi','tapi'):
             try:
                 for row in premium.bridge(p+'_pending').get('rows',[]):
                     try:
@@ -330,10 +452,10 @@ def worker(send):
 
 def orders(uid):
     states={'new':'To‘lov kutilmoqda','approved':'Tasdiqlandi','paid':'To‘langan','submitted':'Yetkazilmoqda','owned':'Sotib olindi','withdrawing':'Yuborilmoqda','pending':'Jarayonda','fulfilled':'Bajarildi','review':'Tekshiruvda','refunding':'Qaytarilmoqda','refunded':'Qaytarildi'}
-    lines=['📋 StarsAPI buyurtmalari']
-    for p in ('sapi',):
+    lines=['📋 Stars/Premium buyurtmalari']
+    for p in ('sapi','tapi'):
         for row in premium.bridge(p+'_list',uid=uid).get('rows',[]):
-            lines.append(label(row)+' • '+str(row['price'])+' ⭐ • '+states.get(row['state'],'Tekshiruvda'))
+            lines.append(('TGTools' if p=='tapi' else 'StarsAPI')+' • '+label(row)+' • '+str(row['price'])+' ⭐ • '+states.get(row['state'],'Tekshiruvda'))
     if len(lines)==1:
         lines.append('Buyurtma yo‘q.')
     return '\n'.join(lines)
@@ -366,4 +488,24 @@ def selftest():
                 pass
             else:
                 raise AssertionError('Unfunded order accepted')
-    return 'PASS: StarsAPI checkout state transitions, pending delivery, zero reserve, duplicate receipt, ambiguous payment guard; no purchases made'
+    t={**s,'id':'tapi:'+'b'*32,'asset_cost':'2.2'}
+    with patch(__name__+'.tgapi',return_value={'transactionId':42,'status':'Completed','costTon':Decimal('1.9')} ) as api,patch(__name__+'.transition') as trans:
+        tg_submit(t,Mock())
+        assert api.call_args.args[1]=={'recipientUsername':'example_user','amount':100,'paymentMethod':'ton','payFromBalance':True,'trackingCode':t['id']}
+        trans.assert_called_once_with(t,'pending',provider_id='42')
+    with patch(__name__+'.tgapi',return_value={'id':42,'status':'Completed','recipientUsername':'example_user','costTon':Decimal('1.9')}),patch(__name__+'.transition',return_value=True) as trans,patch(__name__+'.notify'):
+        tg_poll({**t,'state':'pending','provider_id':'42'},Mock())
+        assert trans.call_args.args[1]=='fulfilled'
+    with patch(__name__+'.tgapi',return_value={'id':42,'status':'Failed','recipientUsername':'example_user'}),patch(__name__+'.review') as rev,patch(__name__+'.refund') as rf:
+        tg_poll({**t,'state':'pending','provider_id':'42'},Mock());rev.assert_called_once();rf.assert_not_called()
+    with patch(__name__+'.enabled',return_value=True),patch(__name__+'.snapshot',side_effect=ValueError('zero reserve')),patch(__name__+'.refund') as rf,patch(__name__+'.tgapi') as api:
+        reconcile({**t,'state':'paid'},Mock());rf.assert_called_once();api.assert_not_called()
+    with patch.object(premium,'bridge_configured',return_value=True),patch.object(premium,'support',return_value='@support'),patch.object(premium,'markup_percent',return_value=10),patch.object(tgtools,'configured',return_value=True),patch.dict(os.environ,{'PREMIUM_DB_MODE':'durable','TGTOOLS_SALES_ENABLED':'1','TGTOOLS_PILOT_USER_ID':'42'}):
+        assert enabled('tapi',42) and not enabled('tapi',43)
+        def fake_tg(path,*args):
+            return {'/api/wallet':{'balance':0},'/api/purchase/prices':{'stars_price_ton':'0.02'},'/api/purchase/user/example_user':{'found':True,'username':'example_user'}}[path]
+        with patch(__name__+'.tgapi',side_effect=fake_tg),patch(__name__+'.ton_reference',return_value=Decimal('1.5')):
+            try: tg_snapshot('stars',100,'example_user')
+            except ValueError: pass
+            else: raise AssertionError('Unfunded TGTools order accepted')
+    return 'PASS: StarsAPI and TGTools pilot checkout, tracked delivery, zero reserve, duplicate receipt, ambiguous payment guard; no purchases made'
