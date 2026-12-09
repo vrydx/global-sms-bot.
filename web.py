@@ -227,23 +227,6 @@ def main():
             print(ton_market.health(),flush=True)
             print(stars_resale.health(),flush=True)
             print(tgtools.health(),flush=True)
-            # Partner API startup probe: GET market quotes only; no trading or spending.
-            partner_key=os.getenv('NFT_PROVIDER_API_KEY','').strip()
-            if partner_key:
-                try:
-                    rate,items=bot._portals_quotes(partner_key)
-                    print('Portals API: authenticated; read-only listing sample: '+str(len(items))+' eligible NFTs',flush=True)
-                    try:
-                        time.sleep(1.1)
-                        wallet=bot._portals_private_read('/users/wallets/',partner_key)
-                        deposit=bot.nft_decimal(wallet.get('balance'),bot.Decimal(0),bot.Decimal('100000000000'))
-                        print('Portals readiness: GRAM deposit '+str(deposit),flush=True)
-                    except Exception as error:
-                        print('Portals readiness: unavailable ('+type(error).__name__+')',flush=True)
-                except Exception as error:
-                    print('Portals API: verification failed ('+type(error).__name__+'; HTTP '+str(getattr(error,'code','unknown'))+')',flush=True)
-            else:
-                print('Portals API: not configured',flush=True)
             # StarsAPI provider verification: documented pricing endpoint, no purchase.
             fragment_key=bot.fragment_key()
             if fragment_key:
@@ -390,8 +373,6 @@ def main():
                     {'command':'account','description':'Mening hisobim'},
                     {'command':'help','description':'Qo‘llanma'},
                     {'command':'premium','description':'Telegram Premium'},
-                    {'command':'trader','description':'NFT Trader'},
-                    {'command':'earn','description':'Earn GRAM / Staking'},
                     {'command':'gift','description':'Telegram Gift'},
                     {'command':'nft','description':'Kolleksion sovg‘alar'},
                     {'command':'business','description':'Business ulanishi'},
