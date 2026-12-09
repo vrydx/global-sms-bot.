@@ -161,7 +161,7 @@ def precheckout(q,send):
             row=premium.bridge('game_lookup',uid=uid,id=oid).get('row')
             if row and row.get('price')==q['total_amount']:
                 available=balance()
-                if available>0 and provider_order_absent(oid):
+                if available>=reserve_cost(money(row['expected_usd'])) and provider_order_absent(oid):
                     ok=premium.bridge('game_reserve',uid=uid,id=oid,amount=q['total_amount'],currency='XTR',query_id=q['id'],balance_usd=format(available,'.2f')).get('ok') is True
     except Exception: pass
     result={'pre_checkout_query_id':q['id'],'ok':ok}
@@ -297,5 +297,18 @@ def selftest():
         err=urllib.error.HTTPError('https://api.yupay.uz/merchant/v1/orders/test',status,'test',{},BytesIO(raw))
         with patch(__name__+'.api',side_effect=err):
             assert provider_order_absent(row['id']) is expected
+    # Test the real checkout code paths using synthetic responses only.
+    q={'from':{'id':42},'id':'funded-test','invoice_payload':row['id'],'currency':'XTR','total_amount':100}
+    for available,absent,expected in ((Decimal('1.01'),True,False),(Decimal('1.02'),False,False),(Decimal('1.02'),True,True)):
+        with patch(__name__+'.enabled',return_value=True),patch(__name__+'.balance',return_value=available),patch(__name__+'.provider_order_absent',return_value=absent),patch.object(premium,'bridge',side_effect=[{'row':{**row,'price':100}},{'ok':True}]) as ledger:
+            calls=[]
+            precheckout(q,lambda m,p:calls.append((m,p)))
+            assert calls[0][0]=='answerPreCheckoutQuery' and calls[0][1]['ok'] is expected
+            assert ledger.call_count==(2 if expected else 1)
+    msg={'from':{'id':42},'chat':{'id':42,'type':'private'},'successful_payment':{'invoice_payload':row['id'],'currency':'XTR','total_amount':100,'telegram_payment_charge_id':'test'}}
+    with patch.object(premium,'bridge',side_effect=[{'ok':True},{'duplicate':True}]),patch.object(wake,'set') as signaled,patch(__name__+'.message') as notice:
+        payment(msg,lambda *args:None)
+        payment(msg,lambda *args:None)
+        assert signaled.call_count==1 and notice.call_count==1
     assert 'HAQIQIY SAVDO EMAS' in demo()[0]
-    return 'PASS: game schema, numeric IDs, reserve denial, mock delivery, refund guard, demo; no money spent'
+    return 'PASS: game schema, IDs, funded checkout approval, insufficient reserve and API denial, duplicate receipt guard, mock delivery and refund; no money spent'
