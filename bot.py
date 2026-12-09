@@ -451,18 +451,19 @@ def fragment_back():
 
 
 def fragment_menu():
-    provider_status='narx so‘rovi mavjud' if fragment_key() else 'API kaliti ulanmagan'
+    catalog=provider_checkout.tg_catalog()
+    provider_status='jonli narxlar mavjud' if catalog else 'narxlar vaqtincha tekshirilmoqda'
     title=('✦ FRAGMENT MARKET\n━━━━━━━━━━━━━━━━━━━━\n\n'
            'TELEGRAM DIGITAL ASSETS\n'
            'Stars • Premium • Collectibles • Username\n\n'
-           'StarsAPI: '+provider_status+'\nNFT: Telegram Resale katalogi\n\n'
+           'TGTools: '+provider_status+'\nNFT: Telegram Resale katalogi\n\n'
            'Jonli narx va mavjudlik paket tanlanganda tekshiriladi. '
            'Telegram Premium va Gift uchun XTR to‘lov bo‘limi mavjud. '
            'Tashqi provayder yetkazishi tasdiqlanmaguncha pul olinmaydi.')
     rows=[
         [{'text':'🌟  Telegram Stars','callback_data':'fragment_stars'}],
         [{'text':'⭐  Premium obunalari','callback_data':'premium'}],
-        [{'text':str(m)+' oy • narx', 'callback_data':f'fragselect:premium:{m}'} for m in (3,6,12)],
+        *[[{'text':catalog_label(catalog,'premium',m),'callback_data':f'fragselect:premium:{m}'}] for m in (3,6,12)],
         [{'text':'🎁  Gift & Collectibles','callback_data':'gift'}],
         [{'text':'💎  NFT Market','callback_data':'nft'}],
         [{'text':'🏷  Username Market','callback_data':'fragment_names'}],
@@ -537,16 +538,33 @@ def fragment_checkout_page(uid,send):
     return screen('\n\n'.join(text),rows)
 
 
+def catalog_label(catalog,kind,amount):
+    entry=catalog.get((kind,amount))
+    name=str(amount)+(' Stars' if kind=='stars' else ' oy Premium')
+    return name+' • '+(str(entry['price'])+' ⭐' if entry and entry.get('price',0)>0 else 'narxni tekshirish')
+
 def fragment_stars_page():
-    return screen('🌟 Telegram Stars • StarsAPI\n━━━━━━━━━━━━━━━━\n'
-                  'Miqdorni tanlang va qabul qiluvchi @username yozing. '
-                  'Bot provayderdan joriy narxni tekshiradi, so‘mdagi hisobni ko‘rsatadi. '
-                  'Zaxira va ruxsat tasdiqlansa XTR xaridi ochiladi; aks holda faqat bepul narx so‘rovi. O‘zingiz uchun rasmiy Stars olish ham mumkin.',
-                  [[{'text':str(n)+' ⭐','callback_data':'fragselect:stars:'+str(n)} for n in (50,100,250)],
-                   [{'text':str(n)+' ⭐','callback_data':'fragselect:stars:'+str(n)} for n in (500,1000,2500)],
-                   [{'text':'🔢 Boshqa miqdor','callback_data':'fragselect:stars:0'}],
-                   [{'text':'🌟 Rasmiy PremiumBot','url':'https://t.me/PremiumBot'},{'text':'YuPay Telegram','callback_data':'tgproducts:0'}],
-                   [{'text':'💳 Hamyon va xaridlar','callback_data':'customer_wallet'}],fragment_back()])
+    catalog=provider_checkout.tg_catalog()
+    text='🌟 Telegram Stars\n━━━━━━━━━━━━━━━━\nMiqdorni tanlang. Qabul qiluvchi @username kiriting.\n\n'
+    if catalog:
+        text+='Jonli hisoblangan narxlar (XTR):\n'
+        text+='\n'.join(catalog_label(catalog,'stars',n) for n in (50,100,250,500,1000,2500))
+        text+='\n\nYakuniy narx va mavjudlik xariddan oldin qayta tekshiriladi.'
+    else:
+        text+='Jonli narx vaqtincha mavjud emas. Paketni tanlab qayta tekshiring.'
+    text+='\nHozir mavjud bo‘lmagan paket uchun to‘lov olinmaydi.'
+    rows=[[{'text':catalog_label(catalog,'stars',n),'callback_data':'fragselect:stars:'+str(n)}] for n in (50,100,250,500,1000,2500)]
+    rows.extend([[{'text':'🔢 Boshqa miqdor','callback_data':'fragselect:stars:0'}],
+                 [{'text':'🌟 Rasmiy PremiumBot','url':'https://t.me/PremiumBot'},{'text':'YuPay Telegram','callback_data':'tgproducts:0'}],
+                 [{'text':'💳 Hamyon va xaridlar','callback_data':'customer_wallet'}],fragment_back()])
+    return screen(text,rows)
+
+def fragment_premium_page():
+    catalog=provider_checkout.tg_catalog()
+    text='⭐ Telegram Premium\n━━━━━━━━━━━━━━━━\nJonli hisoblangan narxlar (XTR). Yakuniy narx xariddan oldin tekshiriladi.'
+    rows=[[{'text':catalog_label(catalog,'premium',n),'callback_data':'fragselect:premium:'+str(n)}] for n in (3,6,12)]
+    rows.extend([[{'text':'Telegram orqali o‘zimga Premium','callback_data':'premium_native'}],[{'text':'⬅️ Asosiy menyu','callback_data':'services'}]])
+    return screen(text,rows)
 
 
 def customer_wallet_page(uid):
@@ -817,12 +835,18 @@ def fragment_quote_page(product, amount, recipient, uid=None):
         try:
             offer=provider_checkout.tg_offer(uid,product,amount,username)
             if offer:
-                return screen(title+'\n'+offer['text']+'\nTGTools sinov savdosi. To‘lov XTR orqali, zaxira qayta tekshiriladi.',[[offer],fragment_back()])
+                return screen(title+'\n'+offer['text']+'\nTo‘lov XTR orqali, zaxira qayta tekshiriladi.',[[offer],fragment_back()])
         except Exception:
             pass
+    entry=provider_checkout.tg_catalog().get((product,amount))
+    if entry:
+        quote_text=title+'\nNarx: '+str(entry['price'])+' ⭐ (XTR)\n\nHozir avtomatik xarid uchun zaxira yoki ruxsat mavjud emas. Pul olinmaydi.'
+        # Premium may use the independently funded StarsAPI route below.
+        if product=='stars':
+            return screen(quote_text,[[{'text':'🔄 Yangilash','callback_data':'fragselect:stars:'+str(amount)}],[{'text':'⭐ Rasmiy Stars olish','url':'https://t.me/PremiumBot'}],fragment_back()])
     key=fragment_key()
     if not key:
-        return screen(title+'\nAPI kaliti ulanmagan. Joriy narx tasdiqlanmadi; pul olinmaydi.',[fragment_back()])
+        return screen(quote_text if entry else title+'\nAPI kaliti ulanmagan. Joriy narx tasdiqlanmadi; pul olinmaydi.',[fragment_back()])
     try:
         person=fragment_api('/searchUser?username='+urllib.parse.quote(username,safe=''),None,key)
         actual=person.get('username')
@@ -857,11 +881,13 @@ def fragment_quote_page(product, amount, recipient, uid=None):
         if offer:
             rows.insert(0,[offer])
             return screen(title+'\n'+offer['text']+'\n\nNarx va qabul qiluvchi tekshirildi. To‘lov faqat XTR orqali; yetkazish uchun zaxira yana tekshiriladi. /providerorders orqali kuzating.',rows+[fragment_back()])
+        if entry:
+            return screen(quote_text,rows+[fragment_back()])
         return screen(title+f'\nProvayder tannarxi: {total} USD (gazsiz)\n'
                       f'Ustama: {markup}%\nTaxminiy hisob: {uzs} / {quote:,} ⭐\n'
                       '\nHaqiqiy savdo uchun zaxira yoki ruxsat tasdiqlanmadi. To‘lov olinmaydi.',rows+[fragment_back()])
     except Exception:
-        return screen(title+'\nProvayder narxi yoki username tasdiqlanmadi. To‘lov olinmaydi.',[fragment_back()])
+        return screen(quote_text if entry else title+'\nProvayder narxi yoki username tasdiqlanmadi. To‘lov olinmaydi.',[fragment_back()])
 
 
 def fragment_prompt(chat_id,uid,product,amount,send):
@@ -1375,7 +1401,8 @@ def view(name,chat_id,user_id,owner=None,identity=None):
     if name=='smm': return smm_page()
     if name.startswith('smm:') and name[4:] in SMM_SECTIONS: return smm_detail(name[4:])
     if name=='channel': return screen('📢 Davlatbei | Rasmiy kanal\n\nYangiliklar va e’lonlar.',[[{'text':'Kanalni ochish','url':'https://t.me/davlatbei'}],[{'text':'⬅️ Asosiy menyu','callback_data':'services'}]])
-    if name=='premium': return premium.page()
+    if name=='premium': return fragment_premium_page()
+    if name=='premium_native': return premium.page()
     if name.startswith('premium_plan:') and name[13:].isdigit(): return premium.plan(int(name[13:]))
     if name in ('paysupport','support'):
         contact=premium.support()
@@ -1843,6 +1870,11 @@ def handle(update,send,owner=None):
 
 def ui_selftest():
     from unittest.mock import patch
+    with patch.object(provider_checkout,'tg_catalog',return_value={('stars',50):{'price':89},('premium',3):{'price':1200}}):
+        return _ui_selftest()
+
+def _ui_selftest():
+    from unittest.mock import patch
     original={'chat_id':42,'text':'test','reply_markup':{'inline_keyboard':[[{'text':'Go','callback_data':'go'},{'text':'Back','callback_data':'back','style':'primary'},{'text':'Delete','callback_data':'delete','style':'danger'}]]}}
     styled=menu_payload('sendMessage',original)
     assert [item['style'] for item in styled['reply_markup']['inline_keyboard'][0]]==['primary','primary','danger']
@@ -1864,6 +1896,9 @@ def ui_selftest():
         assert welcome_sticker_choice(fake_send)==('premium','premium')
     for text,markup in (main_menu(42),fragment_menu(),fragment_stars_page()):
         assert text and all(button.get('style')=='primary' for row in markup['inline_keyboard'] for button in row)
+    assert '50 Stars • 89 ⭐' in fragment_stars_page()[0]
+    assert fragment_stars_page()[1]['inline_keyboard'][0][0]['text']=='50 Stars • 89 ⭐'
+    assert fragment_premium_page()[1]['inline_keyboard'][0][0]['text']=='3 oy Premium • 1200 ⭐'
     callbacks={button.get('callback_data') for row in main_menu(42)[1]['inline_keyboard'] for button in row}
     assert {'pubg_uc','fragment_stars','fragment','fragment_checkout','premium','nft','orders','card_payment'}<=callbacks
     home=main_menu(42)[1]['inline_keyboard']
