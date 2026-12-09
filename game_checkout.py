@@ -13,7 +13,7 @@ lock=threading.Lock()
 wake=threading.Event()
 
 def enabled(uid):
-    return os.getenv('GAME_SALES_ENABLED')=='1' and premium.bridge_configured() and os.getenv('PREMIUM_DB_MODE')=='durable' and premium.markup_percent()==10 and bool(premium.support()) and premium.pilot_allowed(uid)
+    return type(uid) is int and uid>0 and os.getenv('GAME_SALES_ENABLED')=='1' and premium.bridge_configured() and os.getenv('PREMIUM_DB_MODE')=='durable' and premium.markup_percent()==10 and bool(premium.support()) and (os.getenv('GAME_SALES_PUBLIC')=='1' or premium.pilot_allowed(uid))
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs): return None
@@ -23,7 +23,7 @@ def api(path,body=None,timeout=4):
         raise ValueError('Invalid provider route')
     key=os.getenv('YUPAY_API_KEY','').strip()
     if not key.startswith('ypk_'): raise ValueError('Missing provider key')
-    headers={'Authorization':'Bearer '+key,'Accept':'application/json','User-Agent':'DigitalMarketReadOnly/1.0' if body is None else 'DigitalMarket/1.0'}
+    headers={'Authorization':'Bearer '+key,'Accept':'application/json','User-Agent':'DigitalMarket/1.0' if body is not None else 'DigitalMarketReadOnly/1.0'}
     if body is not None: headers['Content-Type']='application/json'
     req=urllib.request.Request(ROOT+path,data=None if body is None else json.dumps(body).encode(),headers=headers,method='GET' if body is None else 'POST')
     with urllib.request.build_opener(NoRedirect()).open(req,timeout=timeout) as r: raw=r.read(262145)
@@ -310,5 +310,12 @@ def selftest():
         payment(msg,lambda *args:None)
         payment(msg,lambda *args:None)
         assert signaled.call_count==1 and notice.call_count==1
+    # Independent game-sales launch flag, without changing native Premium/Gift pilot settings.
+    with patch.dict(os.environ,{'GAME_SALES_ENABLED':'1','GAME_SALES_PUBLIC':'1','PREMIUM_DB_MODE':'durable'}),patch.object(premium,'bridge_configured',return_value=True),patch.object(premium,'markup_percent',return_value=10),patch.object(premium,'support',return_value='@example_support'),patch.object(premium,'pilot_allowed',return_value=False):
+        assert enabled(42) and not enabled(None)
+        with patch.dict(os.environ,{'GAME_SALES_PUBLIC':'0'}):
+            assert not enabled(42)
+        with patch.dict(os.environ,{'GAME_SALES_ENABLED':'0'}):
+            assert not enabled(42)
     assert 'HAQIQIY SAVDO EMAS' in demo()[0]
     return 'PASS: game schema, IDs, funded checkout approval, insufficient reserve and API denial, duplicate receipt guard, mock delivery and refund; no money spent'
