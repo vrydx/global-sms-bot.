@@ -6,7 +6,8 @@ import os
 import re
 import secrets
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlparse
+from urllib.parse import urlparse, quote
+from urllib.error import HTTPError
 import bot
 import banner
 import premium
@@ -293,12 +294,27 @@ def main():
                         costs=[bot.Decimal(item['expected_usd']) for item in eligible.values() if item['brand'].startswith('pubg-mobile')]
                         if costs: print('PUBG eligible minimum wholesale USD: '+str(min(costs)),flush=True)
                     # Safe authenticated order-status lookup: unique, never submitted ID. No charge.
+                    # The provider requires percent-encoding of the merchant order ID in the URL.
                     try:
                         lookup_id='game:'+secrets.token_urlsafe(24)
-                        game_checkout.api('/orders/'+lookup_id)
+                        game_checkout.api('/orders/'+quote(lookup_id,safe=''))
                         print('YuPay order-status probe: unexpected existing order; not submitted',flush=True)
                     except Exception as error:
-                        print('YuPay order-status probe: '+('verified (not found for new ID)' if getattr(error,'code',None)==404 else 'unconfirmed HTTP '+str(getattr(error,'code','unknown'))),flush=True)
+                        status=getattr(error,'code',None)
+                        reason='unknown'
+                        if isinstance(error,HTTPError):
+                            try:
+                                raw=error.read(8193)
+                                problem=json.loads(raw) if len(raw)<=8192 else None
+                                code=problem.get('code') if isinstance(problem,dict) else None
+                                if code in ('order_not_found','merchant_frozen','ip_not_allowed','invalid_credentials','missing_credentials','stale_timestamp','invalid_request'):
+                                    reason=code
+                            except (ValueError,TypeError,OSError):
+                                pass
+                            finally:
+                                error.close()
+                        verified=status==404 and reason=='order_not_found'
+                        print('YuPay order-status probe: '+('verified (order_not_found)' if verified else 'unconfirmed HTTP '+str(status or 'unknown')+'; code='+reason),flush=True)
                 except Exception as error:
                     reason=str(error) if type(error) is ValueError and str(error) in ('YUPAY_TOO_LARGE','YUPAY_INVALID_JSON','YUPAY_INVALID_OBJECT','YUPAY_BRANDS_MISSING') else type(error).__name__
                     print('YuPay: verification failed ('+reason+'; HTTP '+str(getattr(error,'code','unknown'))+')',flush=True)
