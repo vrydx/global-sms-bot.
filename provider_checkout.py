@@ -1,5 +1,6 @@
 """Funded StarsAPI customer checkout. No provider write occurs without a durable paid order."""
 import datetime
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
@@ -22,6 +23,8 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 def decimal(value):
+    if type(value) is int:
+        value=str(value)
     if not isinstance(value,str) or not re.fullmatch(r'\d{1,12}(?:\.\d{1,8})?',value):
         raise ValueError('Invalid provider amount')
     return Decimal(value)
@@ -46,7 +49,7 @@ def enabled(p,uid):
     if type(uid) is not int or uid<=0 or not premium.bridge_configured() or os.getenv('PREMIUM_DB_MODE')!='durable' or not premium.support() or premium.markup_percent()!=10:
         return False
     if p=='sapi':
-        return os.getenv('STARSAPI_SALES_ENABLED')=='1' and bool(os.getenv('FRAGMENT_PROVIDER_API_KEY','').strip()) and premium.pilot_allowed(uid)
+        return os.getenv('STARSAPI_SALES_ENABLED')=='1' and bool(os.getenv('FRAGMENT_PROVIDER_API_KEY','').strip()) and (os.getenv('STARSAPI_SALES_PUBLIC')=='1' or str(uid)==os.getenv('STARSAPI_PILOT_USER_ID','') or premium.pilot_allowed(uid))
     return False
 
 def request(root,path,headers,body=None,timeout=3,post=False):
@@ -60,7 +63,12 @@ def request(root,path,headers,body=None,timeout=3,post=False):
         data=response.read(1000001)
     if len(data)>1000000:
         raise ValueError('Provider response too large')
-    data=json.loads(data)
+    try:
+        data=json.loads(data)
+    except (ValueError,UnicodeError):
+        if status in (502,503,504) and (not post or path in ('/wallet/calculate','/wallet/balance','/stars/pricing','/premium/pricing') or path.startswith('/searchUser?username=')):
+            return status,{}
+        raise ValueError('Provider response invalid') from None
     if not isinstance(data,dict):
         raise ValueError('Provider response invalid')
     return status,data
@@ -100,12 +108,22 @@ def stars_snapshot(kind,amount,username,quote=None,check_recipient=True):
     field=amount_field(kind)
     if type(amount) is not int or (kind=='stars' and not 50<=amount<=1000) or (kind=='premium' and amount not in (3,6,12)) or not USERNAME.fullmatch(username):
         raise ValueError('Outside launch limits')
-    if check_recipient:
-        person=sapi_read('/searchUser?username='+urllib.parse.quote(username,safe=''))
-        if str(person.get('username','')).lstrip('@').lower()!=username.lower() or (kind=='premium' and person.get('is_premium') is not False):
-            raise ValueError('Recipient unavailable')
-    q=quote if quote is not None else sapi_read('/'+kind+'/pricing',{field:amount})
-    c=sapi_read('/wallet/calculate')
+    # Bound the network portion of pre-checkout; do not retry reads on that path.
+    def read_once(path,body=None):
+        status,data=sapi(path,body)
+        if status!=200 or data.get('ok') is not True or not isinstance(data.get('result'),dict):
+            raise ValueError('Provider read unavailable')
+        return data['result']
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        capacity=pool.submit(read_once,'/wallet/calculate')
+        pricing=pool.submit(read_once,'/'+kind+'/pricing',{field:amount}) if quote is None else None
+        person_result=pool.submit(read_once,'/searchUser?username='+urllib.parse.quote(username,safe='')) if check_recipient else None
+        q=pricing.result() if pricing is not None else quote
+        c=capacity.result()
+        if person_result is not None:
+            person=person_result.result()
+            if str(person.get('username','')).lstrip('@').lower()!=username.lower() or (kind=='premium' and person.get('is_premium') is not False):
+                raise ValueError('Recipient unavailable')
     asset=q.get('currency')
     if q.get(field)!=amount or asset not in ('ton','usdt') or c.get('currency')!=asset or c.get('gas_ok') is not True:
         raise ValueError('Cashier not funded')
@@ -130,7 +148,15 @@ def stars_snapshot(kind,amount,username,quote=None,check_recipient=True):
         if not isinstance(packages,list) or not any(isinstance(x,dict) and x.get('months')==amount for x in packages):
             raise ValueError('Premium not funded')
     import bot
-    price=bot.fragment_price(usd)
+    # The quoted USD/asset ratio also values the documented gas reserve when paying in TON.
+    if asset=='ton':
+        gas_usd=(gas*usd/decimal(q['total']['selected'])).quantize(Decimal('.000001'),rounding=ROUND_CEILING)
+    else:
+        # A USDT quote cannot value TON gas. Require a conservative configured allowance.
+        gas_usd=decimal(os.getenv('STARSAPI_USDT_GAS_USD','1.00'))
+        if gas_usd<Decimal('1.00'):
+            raise ValueError('Gas allowance too small')
+    price=bot.fragment_price(usd+gas_usd)
     if not 1<=price<=10000:
         raise ValueError('Price outside launch limits')
     return {'kind':kind,'username':username,'amount':amount,'price':price,'cost_usd':fmt(usd),'asset':asset,'asset_cost':fmt(cost)},balance
@@ -176,6 +202,7 @@ def snapshot(row):
 
 def precheckout(q,send):
     ok=False
+    started=time.monotonic()
     try:
         oid=q['invoice_payload']; p=prefix(oid); uid=q['from']['id']
         if enabled(p,uid) and q['currency']=='XTR':
@@ -183,7 +210,8 @@ def precheckout(q,send):
             if row and row['price']==q['total_amount']:
                 live,b=snapshot(row)
                 fields={'asset':live['asset'],'live_usd':live['cost_usd']}
-                ok=premium.bridge(p+'_reserve',uid=uid,id=oid,amount=q['total_amount'],currency='XTR',query_id=q['id'],balance=fmt(b),live_cost=live['asset_cost'],**fields).get('ok') is True
+                if time.monotonic()-started<4:
+                    ok=premium.bridge(p+'_reserve',uid=uid,id=oid,amount=q['total_amount'],currency='XTR',query_id=q['id'],balance=fmt(b),live_cost=live['asset_cost'],**fields).get('ok') is True
     except Exception:
         pass
     answer={'pre_checkout_query_id':q['id'],'ok':ok}
@@ -236,7 +264,7 @@ def stars_submit(row,send):
             return review(row,send)
         transition(row,'pending',provider_id=provider_id(detail['order_id']))
         return
-    if data.get('success') is False and data.get('error_code') in SAFE_NO_SPEND and not (isinstance(detail,dict) and detail.get('order_id')):
+    if status in (400,401,403,404,409,422,429) and data.get('success') is False and data.get('error_code') in SAFE_NO_SPEND and not (isinstance(detail,dict) and detail.get('order_id')):
         return refund(row,send)
     review(row,send)
 
@@ -329,4 +357,13 @@ def selftest():
             reconcile({**row,'state':'paid'},Mock());r.assert_called_once();a.assert_not_called()
     with patch.object(premium,'bridge',return_value={'duplicate':True}),patch.object(wake,'set') as w:
         payment({'from':{'id':42},'chat':{'id':42,'type':'private'},'successful_payment':{'invoice_payload':s['id'],'currency':'XTR','total_amount':140,'telegram_payment_charge_id':'test'}},Mock());w.assert_not_called()
+    with patch.object(premium,'bridge_configured',return_value=True),patch.object(premium,'support',return_value='@support'),patch.object(premium,'markup_percent',return_value=10),patch.dict(os.environ,{'PREMIUM_DB_MODE':'durable','STARSAPI_SALES_ENABLED':'1','STARSAPI_SALES_PUBLIC':'0','STARSAPI_PILOT_USER_ID':'42','FRAGMENT_PROVIDER_API_KEY':'test'}),patch.object(premium,'pilot_allowed',return_value=False):
+        assert enabled('sapi',42) and not enabled('sapi',43)
+        with patch(__name__+'.sapi',return_value=(200,{'ok':True,'result':{'currency':'ton','gas_ok':False}})):
+            try:
+                stars_snapshot('stars',100,'example_user',{'currency':'ton','amount':100},check_recipient=False)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError('Unfunded order accepted')
     return 'PASS: StarsAPI checkout state transitions, pending delivery, zero reserve, duplicate receipt, ambiguous payment guard; no purchases made'
