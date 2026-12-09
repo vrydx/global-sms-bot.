@@ -109,11 +109,11 @@ def fallback_read(path,headers):
     finally:
         conn.close()
 
-def read(path):
+def read(path,authenticated=False):
     if path not in ROUTES or (path!='/api/purchase/prices' and not configured()):
         raise ValueError('TGTools route or configuration unavailable')
     headers={'Accept':'application/json','User-Agent':'DigitalMarketReadOnly/1.0'}
-    if path!='/api/purchase/prices' and configured():
+    if (path!='/api/purchase/prices' or authenticated) and configured():
         headers['X-Api-Key']=os.environ['TGTOOLS_API_KEY'].strip()
     req=urllib.request.Request(ROOT+path,headers=headers,method='GET')
     try:
@@ -194,27 +194,73 @@ def parse_wallet(raw):
 def wallet():
     return parse_wallet(read('/api/wallet'))
 
-def parse_prices(raw):
-    aliases={
-        'stars_price_ton':('stars_price_ton','starsPriceTon'),
-        'premium_3m_ton':('premium_3m_ton','premium3mTon','premium3MTon'),
-        'premium_6m_ton':('premium_6m_ton','premium6mTon','premium6MTon'),
-        'premium_12m_ton':('premium_12m_ton','premium12mTon','premium12MTon')
-    }
-    out=None
+PRICE_PRODUCTS=('stars_price','premium_3m','premium_6m','premium_12m')
+
+def price_aliases(product,currency):
+    suffix=currency.upper()
+    if product=='stars_price':
+        return (product+'_'+currency,'starsPrice'+suffix.title(),'starsPrice'+suffix)
+    months=product.split('_')[1][:-1]
+    return (product+'_'+currency,'premium'+months+'m'+suffix.title(),'premium'+months+'M'+suffix.title(),'premium'+months+'M'+suffix)
+
+def price_status(raw):
+    # Keep each product independent. Unavailable or zero never becomes a quote.
+    best={}
+    problems=[]
     for obj in response_objects(raw):
-        candidate={k:field_amount(obj,keys) for k,keys in aliases.items()}
-        if all(v is not None for v in candidate.values()):
-            out=candidate
-            break
-    if out is None:
-        raise ResponseSchemaError('price fields: '+schema_keys(raw))
-    if any(v<=0 for v in out.values()):
-        raise ValueError('Invalid price')
-    return out
+        candidate={}
+        for product in PRICE_PRODUCTS:
+            for currency in ('ton','usd'):
+                key=product+'_'+currency
+                aliases=price_aliases(product,currency)
+                present=[k for k in aliases if k in obj]
+                if not present:
+                    continue
+                try:
+                    value=field_amount(obj,aliases)
+                    if value is not None and value>0:
+                        candidate[key]=value
+                    else:
+                        problems.append(key+': zero/unavailable')
+                except (ValueError,TypeError):
+                    kinds=','.join(sorted({type(obj[k]).__name__ for k in present}))
+                    problems.append(key+': invalid '+kinds)
+        # Don't combine contradictory objects or currencies into an invented quote.
+        if (len({k.rsplit('_',1)[0] for k in candidate}),len(candidate))>(len({k.rsplit('_',1)[0] for k in best}),len(best)):
+            best=candidate
+    return best,('; '.join(problems[:8]) or 'fields '+schema_keys(raw))
+
+def parse_prices(raw):
+    prices,diagnosis=price_status(raw)
+    if not prices:
+        raise ResponseSchemaError(diagnosis+'; fields '+schema_keys(raw))
+    return prices
+
+def coverage(p):
+    return len({k.rsplit('_',1)[0] for k in p})
 
 def prices():
-    return parse_prices(read('/api/purchase/prices'))
+    public={}
+    errors=[]
+    try:
+        public=parse_prices(read('/api/purchase/prices'))
+        if coverage(public)==len(PRICE_PRODUCTS):
+            return public
+    except Exception as error:
+        errors.append('public: '+error_label(error))
+    if configured():
+        try:
+            private=parse_prices(read('/api/purchase/prices',authenticated=True))
+            if coverage(private)>=coverage(public):
+                return private
+        except Exception as error:
+            errors.append('authenticated: '+error_label(error))
+    if public:
+        return public
+    raise ResponseSchemaError('; '.join(errors) or 'No verified prices')
+
+def display_price(p,product,multiplier=1):
+    return ' / '.join(format(p[product+'_'+currency]*multiplier,'f')+' '+currency.upper() for currency in ('ton','usd') if product+'_'+currency in p)
 
 def collections():
     data=read('/api/marketplace/collections?offset=0&limit=8')
@@ -259,7 +305,7 @@ def health():
         lines.append('TGTools wallet probe unavailable: '+error_label(e))
     try:
         p=prices()
-        lines.append('TGTools prices: verified; 100 Stars '+format(p['stars_price_ton']*100,'f')+' TON; 3m Premium '+format(p['premium_3m_ton'],'f')+' TON')
+        lines.append('TGTools prices: '+('verified' if coverage(p)==len(PRICE_PRODUCTS) else 'partially verified')+'; '+str(coverage(p))+'/4 products; '+'; '.join(label+' '+(display_price(p,key,multiplier) or 'unavailable') for label,key,multiplier in [('100 Stars','stars_price',100),('3m Premium','premium_3m',1),('6m Premium','premium_6m',1),('12m Premium','premium_12m',1)]))
     except Exception as e:
         lines.append('TGTools prices unavailable: '+error_label(e))
     try:
@@ -277,8 +323,8 @@ def page():
     else:
         try:
             p=prices()
-            lines.extend([str(n)+' Stars: '+format(p['stars_price_ton']*n,'f')+' TON (hisoblangan)' for n in (50,100,500,1000)])
-            lines.extend([str(n)+' oy Premium: '+format(p['premium_'+str(n)+'m_ton'],'f')+' TON' for n in (3,6,12)])
+            lines.extend([str(n)+' Stars: '+(display_price(p,'stars_price',n) or 'narx tasdiqlanmadi') for n in (50,100,500,1000)])
+            lines.extend([str(n)+' oy Premium: '+(display_price(p,'premium_'+str(n)+'m') or 'narx tasdiqlanmadi') for n in (3,6,12)])
         except Exception:
             lines.append('Jonli narxlar tasdiqlanmadi. StarsAPI katalogidan foydalaning.')
     lines.append('Bu provayder narxlari, sotuv uchun yakuniy hisob emas. Bot orqali TGTools xaridi hali ochilmagan; pul olinmaydi.')
@@ -355,4 +401,15 @@ def selftest():
             assert 'SECRET' not in str(error) and 'secret_value' not in str(error)
         else:
             raise AssertionError('Unverified wallet response accepted')
-    return 'PASS: TGTools .site host, TLS, strict TON response parsing, safe schema diagnostics, public prices, read-only wallet and catalog; no purchases'
+    assert parse_prices({'stars_price_ton':'0.01','premium_3m_ton':0,'premium_6m_ton':None,'premium_12m_ton':'invalid'})=={'stars_price_ton':Decimal('.01')}
+    assert display_price(parse_prices({'stars_price_usd':'0.0157'}),'stars_price',100)=='1.5700 USD'
+    try:
+        parse_prices({'stars_price_ton':0,'premium_3m_ton':None})
+    except ResponseSchemaError as error:
+        assert 'zero/unavailable' in str(error) and 'invalid NoneType' in str(error)
+    else:
+        raise AssertionError('Unavailable prices accepted')
+    with patch.dict(os.environ,{'TGTOOLS_API_KEY':'tgt_test_only_0123456789'}),patch(__name__+'.read',side_effect=[{'stars_price_ton':0},{'stars_price_usd':'0.0157','premium_3m_usd':'12.53','premium_6m_usd':'16.72','premium_12m_usd':'30.32'}]) as read_mock:
+        assert coverage(prices())==4
+        assert read_mock.call_args.kwargs=={'authenticated':True}
+    return 'PASS: TGTools .site host, TLS, independent positive TON/USD prices, authenticated read fallback, safe schema diagnostics; no purchases'
