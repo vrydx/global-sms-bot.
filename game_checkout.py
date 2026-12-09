@@ -32,14 +32,23 @@ def api(path,body=None,timeout=4):
     if not isinstance(data,dict): raise ValueError('Invalid provider response')
     return data
 
-def is_order_not_found(error):
-    if not isinstance(error,urllib.error.HTTPError) or error.code!=404: return False
+def provider_error_code(error):
+    if not isinstance(error,urllib.error.HTTPError): return None
     try:
         raw=error.read(8193)
         problem=json.loads(raw) if len(raw)<=8192 else None
-        return isinstance(problem,dict) and problem.get('code')=='order_not_found'
-    except (ValueError,TypeError,OSError): return False
+        code=problem.get('code') if isinstance(problem,dict) else None
+        return code if isinstance(code,str) and re.fullmatch(r'[a-z_]{1,64}',code) else None
+    except (ValueError,TypeError,OSError): return None
     finally: error.close()
+
+def is_order_not_found(error):
+    return isinstance(error,urllib.error.HTTPError) and error.code==404 and provider_error_code(error)=='order_not_found'
+
+def confirmed_order_refusal(error):
+    status=error.code
+    code=provider_error_code(error)
+    return (status,code) in {(404,'item_unavailable'),(409,'insufficient_deposit'),(422,'price_changed'),(422,'margin_floor'),(422,'quantity_not_accepted'),(422,'amount_not_accepted'),(403,'merchant_frozen'),(403,'ip_not_allowed')}
 
 def provider_order_absent(oid,timeout=2.5):
     try: api('/orders/'+urllib.parse.quote(oid,safe=''),timeout=timeout)
@@ -218,7 +227,7 @@ def reconcile(row,send):
             data=api('/orders',{'merchant_order_id':row['id'],'sku_id':row['sku_id'],'expected_price':row['expected_usd'],'fulfillment_data':row['fulfillment']})
             valid_status(row,data)
         except urllib.error.HTTPError as error:
-            if error.code in (400,403,422):
+            if confirmed_order_refusal(error):
                 # An order refusal followed by an explicit not-found is evidence
                 # that this immutable order ID was never charged.
                 try:
@@ -317,5 +326,13 @@ def selftest():
             assert not enabled(42)
         with patch.dict(os.environ,{'GAME_SALES_ENABLED':'0'}):
             assert not enabled(42)
+    for status,code,expected in ((409,'insufficient_deposit',True),(404,'item_unavailable',True),(422,'price_changed',True),(409,'order_id_reused',False),(429,'rate_limited',False),(500,'internal_error',False)):
+        err=urllib.error.HTTPError('https://api.yupay.uz/merchant/v1/orders',status,'test',{},BytesIO(json.dumps({'code':code}).encode()))
+        assert confirmed_order_refusal(err) is expected
+    for code,status in (('insufficient_deposit',409),('item_unavailable',404)):
+        errors=[urllib.error.HTTPError('https://api.yupay.uz/merchant/v1/orders/test',404,'test',{},BytesIO(b'{"code":"order_not_found"}')),urllib.error.HTTPError('https://api.yupay.uz/merchant/v1/orders',status,'test',{},BytesIO(json.dumps({'code':code}).encode())),urllib.error.HTTPError('https://api.yupay.uz/merchant/v1/orders/test',404,'test',{},BytesIO(b'{"code":"order_not_found"}'))]
+        with patch(__name__+'.api',side_effect=errors),patch(__name__+'.enabled',return_value=True),patch(__name__+'.refund') as rf:
+            reconcile(row,lambda *args:None)
+            assert rf.call_count==1
     assert 'HAQIQIY SAVDO EMAS' in demo()[0]
     return 'PASS: game schema, IDs, funded checkout approval, insufficient reserve and API denial, duplicate receipt guard, mock delivery and refund; no money spent'
