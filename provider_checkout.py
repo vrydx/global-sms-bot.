@@ -180,16 +180,52 @@ def tgapi(path,body=None,oid=None):
     if len(raw)>500000 or not 200<=status<300:
         raise ValueError('TGTools response unavailable')
     data=json.loads(raw,parse_float=Decimal)
-    if not isinstance(data,dict) or data.get('success') is False or data.get('ok') is False:
+    if not isinstance(data,dict) or any(data.get(k) is False for k in ('success','ok','isSuccess')):
         raise ValueError('TGTools response rejected')
     return data
 
+def tg_recipient_result(raw,username):
+    if any(raw.get(k) is False for k in ('success','ok','isSuccess')):
+        return False
+    for obj in tgtools.response_objects(raw):
+        actual=obj.get('username')
+        if (obj.get('found') is True and isinstance(actual,str) and actual.strip().lstrip('@').casefold()==username.casefold()
+            and obj.get('eligible') is not False and obj.get('isSuccess') is not False):
+            return True
+    return False
+
 def tg_recipient(username):
     raw=tgapi('/api/purchase/user/'+urllib.parse.quote(username,safe=''))
-    for obj in tgtools.response_objects(raw):
-        if obj.get('found') is True and isinstance(obj.get('username'),str) and obj['username'].lstrip('@').lower()==username.lower():
-            return True
+    if tg_recipient_result(raw,username):
+        return True
     raise ValueError('TGTools recipient unavailable')
+
+def tg_recipient_probe():
+    # Test only genuine, publicly listed usernames. Never require a specific
+    # celebrity account to accept Stars; some accounts cannot receive them.
+    support=premium.support()
+    support=support.strip().removeprefix('https://t.me/').lstrip('@') if isinstance(support,str) else ''
+    choices=list(dict.fromkeys(u for u in (support,'durov') if USERNAME.fullmatch(u)))
+    results=[]
+    for user in choices:
+        try:
+            raw=tgapi('/api/purchase/user/'+urllib.parse.quote(user,safe=''))
+            if tg_recipient_result(raw,user):
+                return True,'recipient verified'
+            # Record booleans only; never record personal profile or response values.
+            flags=[]
+            for obj in tgtools.response_objects(raw):
+                for key in ('found','eligible','premiumEligible'):
+                    if key in obj:
+                        value=obj[key]
+                        flags.append(key+'='+str(value) if type(value) is bool else key+'='+type(value).__name__)
+                if 'username' in obj:
+                    actual=obj['username']
+                    flags.append('username_match='+str(isinstance(actual,str) and actual.strip().lstrip('@').casefold()==user.casefold()))
+            results.append(','.join(flags) or 'unavailable')
+        except Exception as error:
+            results.append(type(error).__name__)
+    return False,'recipient unavailable: '+'; '.join(results)
 
 def ton_reference():
     # Use the existing provider's actual USD and TON quote for the same lot.
@@ -254,7 +290,7 @@ def tg_readiness():
             'wallet':pool.submit(tgapi,'/api/wallet'),
             'pricing':pool.submit(tgapi,'/api/purchase/prices'),
             'TON/USD reference':pool.submit(ton_reference),
-            'recipient':pool.submit(tgapi,'/api/purchase/user/durov')
+            'recipient':pool.submit(tg_recipient_probe)
         }
         for name,task in tasks.items():
             try:
@@ -271,13 +307,8 @@ def tg_readiness():
                     rate=data
                     lines.append('TON/USD reference verified')
                 else:
-                    for obj in tgtools.response_objects(data):
-                        if obj.get('found') is True and isinstance(obj.get('username'),str) and obj['username'].lstrip('@').lower()=='durov':
-                            recipient=True
-                    if not recipient:
-                        lines.append('recipient unavailable; fields '+tgtools.schema_keys(data))
-                    else:
-                        lines.append('recipient verified')
+                    recipient,diagnosis=data
+                    lines.append(diagnosis)
             except Exception as error:
                 lines.append(name+' unavailable: '+type(error).__name__+(' HTTP '+str(error.code) if isinstance(error,urllib.error.HTTPError) else ''))
     if balance is not None and unit is not None and rate is not None and recipient:
@@ -583,4 +614,10 @@ def selftest():
         send=Mock()
         precheckout({'id':'q2','from':{'id':42},'currency':'XTR','invoice_payload':t['id'],'total_amount':t['price']},send)
         assert send.call_args.args[1]['ok'] is True
-    return 'PASS: StarsAPI and TGTools pilot checkout, funded XTR approval, zero reserve invoice rejection, tracked delivery, duplicate receipt, ambiguous payment guard; no purchases made'
+    assert tg_recipient_result({'isSuccess':True,'data':{'username':' @Example_User ','found':True,'eligible':True}},'example_user')
+    assert not tg_recipient_result({'isSuccess':True,'data':{'username':'example_user','found':False}},'example_user')
+    assert not tg_recipient_result({'isSuccess':True,'data':{'username':'example_user','found':True,'eligible':False}},'example_user')
+    assert not tg_recipient_result({'isSuccess':False,'data':{'username':'example_user','found':True}},'example_user')
+    with patch.object(premium,'support',return_value='@example_user'),patch(__name__+'.tgapi',return_value={'isSuccess':True,'data':{'username':'example_user','found':True,'eligible':True}}):
+        assert tg_recipient_probe()==(True,'recipient verified')
+    return 'PASS: StarsAPI and TGTools pilot checkout, recipient eligibility and actual response envelope, funded XTR approval, zero reserve rejection, duplicate receipt guard; no purchases made'
