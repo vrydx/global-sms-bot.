@@ -127,6 +127,16 @@ def nft_page():
     lines.append('API avtomatik xaridi uchun 500 TON jami depozit tarixi talab qilinadi. NFT TON hamyoniga yuboriladi. Bot bu bo‘limda pul olmaydi.')
     return bot.screen('\n\n'.join(lines),[[{'text':'TGTools rasmiy sayt','url':'https://tg-tools.shop/' }],[{'text':'Orqaga','callback_data':'nft'}]])
 
+def wallet_page(uid,owner):
+    import bot
+    if bot.role_for(uid,owner)=='user':
+        return bot.screen('🔒 TGTools hamyoni faqat tasdiqlangan admin uchun.')
+    try:
+        msg='TGTools hamyoni: '+format(wallet(),'f')+' TON\nFaqat balans tekshiruvi.'
+    except Exception as error:
+        msg='TGTools balansi tasdiqlanmadi: '+error_label(error)
+    return bot.screen(msg,[[{'text':'Yangilash','callback_data':'tgt_wallet'}],[{'text':'Orqaga','callback_data':'admin'}]])
+
 def selftest():
     from unittest.mock import patch
     with patch.dict(os.environ,{'TGTOOLS_API_KEY':'tgt_test_only_0123456789'}),patch(__name__+'.read',side_effect=[{'balance':0},{'stars_price_ton':Decimal('.01'),'premium_3m_ton':8,'premium_6m_ton':14,'premium_12m_ton':24},{'items':[{'address':'0:test','name':'Gift'}]}]):
