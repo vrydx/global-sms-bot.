@@ -813,6 +813,13 @@ def fragment_quote_page(product, amount, recipient, uid=None):
     if not username or not valid:
         return screen('Username yoki miqdor noto‘g‘ri.\n/fragpremium 3 @username\n/fragstars 100 @username\nStars: 50–100 000.',[fragment_back()])
     title=f'{"⭐ Premium — "+str(amount)+" oy" if product=="premium" else "🌟 "+str(amount)+" Stars"}\nQabul qiluvchi: @{username}\n'
+    if uid is not None and product=='stars' and 50<=amount<=100:
+        try:
+            offer=provider_checkout.tg_offer(uid,product,amount,username)
+            if offer:
+                return screen(title+'\n'+offer['text']+'\nTGTools sinov savdosi. To‘lov XTR orqali, zaxira qayta tekshiriladi.',[[offer],fragment_back()])
+        except Exception:
+            pass
     key=fragment_key()
     if not key:
         return screen(title+'\nAPI kaliti ulanmagan. Joriy narx tasdiqlanmadi; pul olinmaydi.',[fragment_back()])
@@ -1562,7 +1569,7 @@ def handle(update,send,owner=None):
         if allowed:
             if str(q.get('invoice_payload','')).startswith('game:'):
                 game_checkout.precheckout(q,send)
-            elif str(q.get('invoice_payload','')).startswith('sapi:'):
+            elif str(q.get('invoice_payload','')).startswith(('sapi:','tapi:')):
                 provider_checkout.precheckout(q,send)
             else:
                 premium.precheckout(q,send)
@@ -1573,7 +1580,7 @@ def handle(update,send,owner=None):
         msg=update['message']
         if str(msg['successful_payment'].get('invoice_payload','')).startswith('game:'):
             game_checkout.payment(msg,send)
-        elif str(msg['successful_payment'].get('invoice_payload','')).startswith('sapi:'):
+        elif str(msg['successful_payment'].get('invoice_payload','')).startswith(('sapi:','tapi:')):
             provider_checkout.payment(msg,send)
         else:
             premium.payment(msg,send)
@@ -1595,7 +1602,7 @@ def handle(update,send,owner=None):
             except Exception: text='StarsAPI buyurtmalari vaqtincha tekshirilmadi.'
             send('sendMessage',{'chat_id':chat['id'],'text':text})
             return
-        provider_pay=re.fullmatch(r'providerpay:(sapi:[A-Za-z0-9_-]{20,50})',value)
+        provider_pay=re.fullmatch(r'providerpay:((?:sapi|tapi):[A-Za-z0-9_-]{20,50})',value)
         if provider_pay:
             provider_checkout.invoice(user_id,provider_pay[1],send)
             return
@@ -1883,4 +1890,9 @@ def ui_selftest():
     with patch(__name__+'.membership',return_value=['@davlatbei']),patch(__name__+'.request_link',side_effect=TelegramError('Invite permission missing')),patch(__name__+'.show_subscription') as shown:
         assert subscription_gate(43,43,Mock()) is False
         assert shown.call_args.args[2]['reply_markup']['inline_keyboard'][0][0]['url']=='https://t.me/davlatbei'
-    return 'PASS: blue marketplace, official Stars route, admin-only Hamyon info, premium sticker, live-only catalog, retired provider and Earn menu removal, working NFT catalog fallback, subscription link fallback, safe style fallback; no messages or payments sent'
+    with patch.object(provider_checkout,'tg_offer',return_value={'text':'Test','callback_data':'providerpay:tapi:'+'a'*32}):
+        assert fragment_quote_page('stars',50,'@example_user',42)[1]['inline_keyboard'][0][0]['callback_data'].startswith('providerpay:tapi:')
+    with patch(__name__+'.membership',return_value=[]),patch.object(provider_checkout,'precheckout') as pre:
+        handle({'pre_checkout_query':{'id':'test','from':{'id':42},'invoice_payload':'tapi:'+'a'*32}},Mock())
+        pre.assert_called_once()
+    return 'PASS: TGTools checkout routing, blue marketplace, official Stars route, admin-only Hamyon info, premium sticker, live-only catalog, retired provider and Earn menu removal, working NFT catalog fallback, subscription link fallback, safe style fallback; no messages or payments sent'
